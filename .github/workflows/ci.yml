@@ -1,0 +1,147 @@
+# CI, DEV-STANDARDS §15: install, lint, build, and the headless-Chromium harness.
+# Adapted from tgwab-standards templates/ci.yml for a site whose build is
+# build.sh rather than `npm run build`.
+#
+# The job is named `ci` because templates/ruleset-main.json requires the
+# status-check context "ci" (§4).
+#
+# There is deliberately NO deploy step. deploy.yml is this site's one deploy
+# path (§4); a deploy here would race it.
+#
+# PUSH TO MAIN STAYS, FOR NOW (§15). The live ruleset is the bootstrap one and
+# requires no status check, so a PR run can predate main and the push run is the
+# only test of the tree main becomes. When the ruleset moves to
+# templates/ruleset-main.json, which requires `ci` with strict checks, drop the
+# `push` trigger.
+
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:                                   # job name == the required status-check context
+    runs-on: ubuntu-latest
+    timeout-minutes: 10                 # the templates' value; past it a job is wedged
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2                # the merge commit plus both parents, for scope below
+
+      # DOCS-ONLY SKIP (§15), from templates/ci.yml. The job still runs and
+      # reports success; only the steps gated on `code` are skipped. No root
+      # *.md here is rendered into the site: build.sh copies a fixed file list.
+      - name: Docs-only change?
+        id: scope
+        shell: bash
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          changed="$(git diff --no-renames --name-only HEAD^1 HEAD)"
+          if grep -qvE '^(docs/.*|[^/]+\.md|LICENSE|\.github/ISSUE_TEMPLATE/.*)$' <<<"$changed"; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=docs-only change (§15)::build and tests skipped; the job still reports success."
+          fi
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.scope.outputs.code == 'true'
+        with:
+          node-version-file: .nvmrc     # never a hardcoded node-version: (§15)
+          cache: npm
+
+      # Frozen install (§15): exits non-zero if package-lock.json has drifted
+      # from package.json.
+      - run: npm ci
+        if: steps.scope.outputs.code == 'true'
+
+      # §15 gate: lint MUST run, and MUST fail when there is no lint to run.
+      # Body from templates/ci.yml.
+      #
+      # WHAT THIS LINT REACHES, DECLARED SO A GREEN RUN IS NOT READ AS COVERAGE.
+      # `eslint .` lints sw.js (the one product JavaScript file, 105 lines),
+      # test/harness.mjs, and the two ESLint config files. The app's own
+      # JavaScript, about 6,000 lines, is inline <script> in index.html, which
+      # ESLint cannot parse without an HTML processor. The harness below is what
+      # runs that code, under the real CSP.
+      - name: lint
+        if: steps.scope.outputs.code == 'true'
+        run: |
+          set -euo pipefail
+          if [ -n "${LINT_OPT_OUT:-}" ]; then
+            echo "::notice title=lint opted out (§15)::${LINT_OPT_OUT}"
+            exit 0
+          fi
+          if ! node -e "process.exit((require('./package.json').scripts||{}).lint?0:1)"; then
+            echo "::error title=no lint script (§15)::CI MUST run lint. Add a \"lint\" script (eslint .) plus templates/eslint.config.js, or declare LINT_OPT_OUT with a reason on the ci job."
+            exit 1
+          fi
+          npm run lint
+
+      # The same build deploy.yml ships, with the same Firebase web config. Those
+      # values are public by design (deploy.yml's Build step says why) and MUST
+      # match deploy.yml's.
+      - name: Build
+        if: steps.scope.outputs.code == 'true'
+        env:
+          FIREBASE_API_KEY: AIzaSyCgi-xp0KwaX8RsIDcqOk5HN3qg2v5dThI
+          FIREBASE_AUTH_DOMAIN: start-mykk-us.firebaseapp.com
+          FIREBASE_PROJECT_ID: start-mykk-us
+        run: bash build.sh
+
+      # deploy.yml makes the first check before it ships. Here a PR that breaks
+      # build.sh's injection, or the placeholders it rewrites in index.html, fails
+      # before merge instead of shipping a configless build (production sign-in
+      # broke that way on 2026-08-10). The second check covers all three fields.
+      - name: Verify the Firebase config made it into the build
+        if: steps.scope.outputs.code == 'true'
+        run: |
+          set -euo pipefail
+          grep -q "apiKey: 'AIza" dist/index.html
+          if grep -nE "(apiKey|authDomain|projectId): ''" dist/index.html; then
+            echo "::error::a Firebase config field is still empty in dist/index.html"
+            exit 1
+          fi
+
+      # §2 gate: built output must be free of runtime code generation.
+      - run: ./scripts/no-eval.sh dist
+        if: steps.scope.outputs.code == 'true'
+
+      # §1 gate: no mailto: in built output except security.txt.
+      - name: no mailto in built output
+        if: steps.scope.outputs.code == 'true'
+        run: |
+          set -euo pipefail
+          hits="$(grep -rn 'mailto:' dist \
+            | grep -v '/\.well-known/security\.txt:' || true)"
+          if [ -n "$hits" ]; then echo "::error::mailto: link in built output (§1)"; echo "$hits"; exit 1; fi
+
+      # §15 gate: no DS §N citation outside the frozen range. Vendored from
+      # tgwab-standards scripts/check-citations.sh. Not gated on `code`: its
+      # input is markdown, which is what a docs-only change touches.
+      - run: ./scripts/check-citations.sh
+
+      # §15 harness: serves dist/ under the real _headers CSP. See the header of
+      # test/harness.mjs for what it asserts and how it keeps every request local.
+      - run: npx playwright install --with-deps chromium
+        if: steps.scope.outputs.code == 'true'
+      - run: npm test
+        if: steps.scope.outputs.code == 'true'
+
+      # FULL tree, deliberately not --omit=dev (§15). The dev tree here is the
+      # lint and harness tooling and the wrangler CLI that deploy.yml uploads
+      # with, so excluding it would blind the gate to the deploy tool.
+      - run: npm audit --audit-level=high
+        if: steps.scope.outputs.code == 'true'
