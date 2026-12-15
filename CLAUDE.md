@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-MyKK Dashboard is a single-file, zero-build, vanilla JavaScript dashboard application — a customizable browser start page. The entire app lives in `index.html` (~6,900 lines of HTML, CSS, and JavaScript). There is no package.json, no bundler, and no framework. External libraries are loaded from CDNs.
+MyKK Dashboard is a single-file, zero-build, vanilla JavaScript dashboard application — a customizable browser start page. The entire app lives in `index.html` (~6,900 lines of HTML, CSS, and JavaScript). There is no bundler and no framework, and the site has no npm dependencies: `package.json` pins only the CI tooling and the wrangler CLI the deploy uploads with. External libraries are loaded from CDNs.
 
 ## Development
 
@@ -21,7 +21,12 @@ bash build.sh
 ```
 This copies `index.html` and `_headers` to `dist/`, optionally injecting Firebase config from environment variables (`FIREBASE_API_KEY`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_PROJECT_ID`).
 
-There are no tests, linters, or build tools beyond `build.sh`.
+**CI checks** (`.github/workflows/ci.yml`; Node from `.nvmrc`):
+```bash
+npm ci
+npm run lint                # ESLint reaches sw.js and the tooling, not index.html's inline script
+bash build.sh && npm test   # headless-Chromium harness: serves dist/ under the real _headers CSP
+```
 
 ## Architecture
 

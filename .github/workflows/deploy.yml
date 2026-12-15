@@ -46,8 +46,21 @@ jobs:
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
 
-      # No package.json here — the repo builds with a committed shell script,
-      # which is what Cloudflare's build was running too. The Firebase values
+      # Node from .nvmrc (§15), and the wrangler CLI pinned in package-lock.json
+      # rather than whichever wrangler 4 was newest on the day of the deploy.
+      # Install only: lint, the harness, and the audit are ci.yml's job (§15).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.gate.outputs.ok == 'true'
+        with:
+          node-version-file: .nvmrc     # never a hardcoded node-version: (§15)
+          cache: npm
+
+      - run: npm ci
+        if: steps.gate.outputs.ok == 'true'
+
+      # The site builds with a committed shell script, not npm (package.json
+      # holds only CI tooling and wrangler), which is what Cloudflare's build
+      # was running too. The Firebase values
       # used to live in the Pages project's build settings, which this deploy
       # model no longer consults — they are inlined rather than put in secrets
       # because a Firebase *web* config is public by design (it ships in the
@@ -69,6 +82,8 @@ jobs:
 
       # A runner only ever holds committed content, so --commit-dirty=false is
       # honest here in a way hand-run `wrangler pages deploy` was not.
+      # `npx --no -- wrangler` runs the wrangler `npm ci` installed from the
+      # lockfile, and fails rather than fetching one if it is absent.
       - name: Deploy to Cloudflare Pages
         if: steps.gate.outputs.ok == 'true'
         env:
@@ -77,7 +92,7 @@ jobs:
           DEPLOY_BRANCH: ${{ github.ref == 'refs/heads/main' && 'main' || github.head_ref }}
           COMMIT_HASH: ${{ github.sha }}
         run: >
-          npx wrangler@4 pages deploy dist
+          npx --no -- wrangler pages deploy dist
           --project-name start-mykk-us
           --branch "$DEPLOY_BRANCH"
           --commit-hash "$COMMIT_HASH"
