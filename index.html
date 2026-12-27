@@ -11598,7 +11598,7 @@
             return ['paint-lightbox', 'notepad-lightbox', 'shortcut-modal', 'settings-page']
                 .some(id => document.getElementById(id).classList.contains('active')) ||
                 document.getElementById('todo-input').value !== '' ||
-                (typing.matches('input[type="text"]') && typing.value !== '');
+                (typing?.matches('input[type="text"]') && typing.value !== '');
         }
 
         function reloadWhenIdle() {
