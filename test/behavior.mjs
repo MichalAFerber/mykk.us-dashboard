@@ -4,7 +4,7 @@
 // NO REQUEST LEAVES THIS MACHINE: Google sign-in and Firestore are the stand-ins
 // below, and everything else gets an empty answer. One browser context is one
 // computer; two pages in a context are two tabs.
-/* global settings, shortcuts, saveSettings, applySettings, openEditShortcut, updateIntegrationsVisibility, switchPage, addTodo, saveWidgetPositions, shortcutFolders, saveShortcutFolders */ // the page's own
+/* global settings, shortcuts, saveSettings, applySettings, openEditShortcut, updateIntegrationsVisibility, switchPage, addTodo, saveWidgetPositions, shortcutFolders, saveShortcutFolders, deletePage, planSync */ // the page's own
 import { chromium } from 'playwright';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -66,7 +66,7 @@ const errors = [];
 // A computer: its own storage, its own answers to the page's questions.
 async function computer({ store = {}, pro = null, width = 1280, height = 800, now } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block' });
-  const pc = { context, asked: [], answer: true, offline: false, silent: false };
+  const pc = { context, asked: [], answer: true, offline: false, silent: false, delay: 0 };
   if (now) await context.clock.setFixedTime(new Date(now));
   await context.addInitScript(([data, active]) => {
     if (location.origin !== 'https://start.mykk.us') return;
@@ -88,6 +88,7 @@ async function computer({ store = {}, pro = null, width = 1280, height = 800, no
       const headers = { 'Access-Control-Allow-Origin': '*' };
       if (pc.offline) return route.abort();
       if (pc.silent) return; // no answer, ever
+      if (pc.delay) await new Promise((r) => setTimeout(r, pc.delay));
       if (req.method() === 'POST') {
         const { doc, version } = JSON.parse(req.postData());
         if (version !== cloudVersion) return route.fulfill({ status: 409, headers });
@@ -127,7 +128,9 @@ const signIn = async (page) => {
   await page.waitForTimeout(400);
   await page.evaluate(() => document.getElementById('settings-back').click());
 };
-const press = async (page, id) => { await page.evaluate((i) => document.getElementById(i).click(), id); await page.waitForTimeout(400); };
+// The line on the page that says the two copies differ. Nothing if it's hidden.
+const line = (page) => page.evaluate(() => { const el = document.getElementById('sync-notice'); return el && el.getClientRects().length ? el.querySelector('p').textContent : ''; });
+const press = async (page, id) => { await page.evaluate((i) => document.getElementById(i)?.click(), id); await page.waitForTimeout(400); };
 const until = async (fn, ms = 5000) => { for (let t = 0; t < ms; t += 100) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 100)); } return false; };
 const cloudCopy = (...marks) => ({ settings: { theme: 'light', icsFeeds: [{ id: 'ics-1', name: 'Work', url: 'https://cal.example.test/a.ics', enabled: true }] }, shortcuts: marks, widgetPositions: {} });
 
@@ -152,8 +155,9 @@ const cloudCopy = (...marks) => ({ settings: { theme: 'light', icsFeeds: [{ id: 
   pc.answer = false;
   await add(page, 'Mine');
   await page.waitForTimeout(PUSH_WAIT);
-  check('sync: a change made on another computer is not pushed over', cloudNames().endsWith('Elsewhere') && pc.asked.length === 1,
+  check('sync: a change made on another computer is not pushed over', cloudNames().endsWith('Elsewhere') && pc.asked.length === 0 && await line(page) !== '',
     `${cloudNames()} asked ${pc.asked.length}`);
+  await press(page, 'sync-notice-pull');
   check('sync: Cancel keeps this computer\'s copy and says that sync is paused',
     (await names(page)).endsWith('Later,Mine') && (await status(page)).startsWith('Paused'), `${await names(page)} | ${await status(page)}`);
   await add(page, 'More');
@@ -175,7 +179,7 @@ const cloudCopy = (...marks) => ({ settings: { theme: 'light', icsFeeds: [{ id: 
   setCloud({ ...cloud, shortcuts: [mark(1, 'Newer')], settings: { ...cloud.settings, greetingName: 'Bea' } });
   await press(page, 'cloud-pull-btn');
   check('sync: Pull asks before bookmarks leave this computer, with both counts and their names', await names(page) === 'Newer' && pc.asked.length === 1 &&
-    pc.asked[0].includes('This computer has 7 bookmarks; the cloud copy has 1.') && pc.asked[0].includes('7 bookmarks: Work, Bank, Extra, and 4 more'), pc.asked[0]);
+    pc.asked[0].includes('This computer has 7 bookmarks; the cloud copy has 1.') && pc.asked[0].includes('7 bookmarks: Added, More, Mine, and 4 more'), pc.asked[0]);
   check('sync: that question names the settings it replaces too', /other settings/.test(pc.asked[0]), pc.asked[0]);
 
   pc.offline = true;
@@ -209,8 +213,8 @@ for (const ok of [false, true]) {
   const page = await pc.tab();
   await add(page, 'New');
   await page.waitForTimeout(PUSH_WAIT);
-  check('sync: someone already signed in before this version is asked before the first push',
-    cloudNames() === 'Work' && await names(page) === 'Home,New' && pc.asked.length === 1, cloudNames());
+  check('sync: someone already signed in before this version chooses before the first push',
+    cloudNames() === 'Work' && await names(page) === 'Home,New' && pc.asked.length === 0 && await line(page) !== '', cloudNames());
   await pc.context.close();
 }
 {
@@ -315,7 +319,8 @@ const feeds = (page) => page.evaluate(() => settings.rssFeeds.map((f) => f.name)
   pc.answer = false;
   await add(again, 'More');
   await again.clock.runFor(PUSH_WAIT);
-  await until(() => pc.asked.length);
+  await until(() => line(again));
+  await press(again, 'sync-notice-pull');
   check('sync: the question gives both counts when the cloud copy has no bookmarks', pc.asked.length === 1 &&
     pc.asked[0].includes('This computer has 7 bookmarks; the cloud copy has 0.'), pc.asked[0]);
   await pc.context.close();
@@ -343,7 +348,7 @@ for (const [what, store] of [['text', 'oops'], ['a list with a gap', [null, mark
   await pc.context.close();
 }
 {
-  // The question comes up while a bookmark is being edited, and the answer replaces the list.
+  // A pull replaces the list while a bookmark is being edited.
   setCloud(null);
   const pc = await computer({ store: { ...signedIn, 'dashboard-shortcuts': [mark(1, 'One'), mark(2, 'Two')] } });
   const page = await pc.tab();
@@ -351,8 +356,9 @@ for (const [what, store] of [['text', 'oops'], ['a list with a gap', [null, mark
   await until(() => cloudNames() === 'One,Two,Three');
   setCloud({ ...cloud, shortcuts: [mark(1, 'CloudOne'), mark(2, 'CloudTwo')] });
   await add(page, 'Four');
+  await until(() => line(page));
   await page.evaluate(() => openEditShortcut(2));
-  await until(async () => await names(page) === 'CloudOne,CloudTwo');
+  await press(page, 'sync-notice-pull');
   await page.fill('#shortcut-name', 'Renamed');
   await page.click('#shortcut-form button[type=submit]');
   check('sync: an open form never saves over a different bookmark', await names(page) === 'CloudOne,CloudTwo,Renamed', await names(page));
@@ -374,6 +380,223 @@ for (const yes of [false, true]) {
   await page.waitForTimeout(PUSH_WAIT);
   check(`accounts: a second account gets this computer's copy only after a yes (${yes ? 'OK' : 'Cancel'})`, pc.asked.length === 1 &&
     pc.asked[0].includes('last synced with another account') && (yes ? cloudNames().endsWith('Private,Next') : cloud === null), cloudNames() + ' asked ' + pc.asked);
+  await pc.context.close();
+}
+
+// ---- What a second reader found ----
+{
+  // Somebody adds a bookmark and goes on to type a search. A space or Enter would press OK.
+  setCloud(null);
+  const pc = await computer({ store: { ...signedIn, 'dashboard-shortcuts': [mark(1, 'One')] } });
+  const page = await pc.tab();
+  await add(page, 'Two');
+  await until(() => cloudNames() === 'One,Two');
+  setCloud({ ...cloud, shortcuts: [mark(1, 'One'), mark(9, 'Elsewhere')] });
+  await add(page, 'Mine');
+  await page.click('#search-input');
+  await page.keyboard.type('weather in boston', { delay: 200 });
+  await page.waitForTimeout(500);
+  check('typing: no question opens by itself after an edit', pc.asked.length === 0 && await names(page) === 'One,Two,Mine' && cloudNames() === 'One,Elsewhere', `${await names(page)} asked ${pc.asked}`);
+  check('typing: a line on the page says that the copies differ', await line(page) === 'This computer and your cloud copy are different. Choose Push or Pull.', await line(page));
+  pc.answer = false;
+  await press(page, 'sync-notice-pull');
+  check('typing: its Pull button asks, and names what goes', pc.asked.length === 1 && pc.asked[0].includes('2 bookmarks: Mine, Two') && await line(page) === '' &&
+    (await status(page)).startsWith('Paused'), pc.asked[0]);
+
+  // The answer to a button can be slow, and typing has begun again by then.
+  pc.asked.length = 0;
+  pc.answer = true;
+  pc.delay = 1500;
+  await press(page, 'cloud-pull-btn');
+  await page.click('#search-input');
+  await page.keyboard.type('weather in boston', { delay: 120 });
+  await page.waitForTimeout(500);
+  check('typing: nor when the answer to Pull comes late', pc.asked.length === 0 && await names(page) === 'One,Two,Mine' && await line(page) !== '', `${await names(page)} asked ${pc.asked}`);
+  pc.delay = 0;
+  await press(page, 'sync-notice-close');
+  check('typing: the line\'s x pauses sync', (await status(page)).startsWith('Paused') && await line(page) === '');
+  await pc.context.close();
+}
+{
+  setCloud(null);
+  const pc = await computer({ store: { ...signedIn, 'dashboard-shortcuts': [mark(1, 'One')] } });
+  const page = await pc.tab({ clock: true });
+  await add(page, 'Two');
+  await page.clock.runFor(PUSH_WAIT);
+  await until(() => cloudNames() === 'One,Two');
+  pc.offline = true;
+  await press(page, 'cloud-push-btn');
+  await until(async () => await status(page) === 'Push failed');
+  setCloud({ ...cloud, shortcuts: [mark(9, 'Elsewhere')] });
+  pc.offline = false;
+  await page.clock.runFor(31000);
+  await page.waitForTimeout(400);
+  check('typing: nor when a failed Push is tried again', pc.asked.length === 0 && cloudNames() === 'Elsewhere' && await line(page) !== '', `${cloudNames()} asked ${pc.asked}`);
+  await pc.context.close();
+}
+{
+  setCloud(null);
+  const pages = [{ id: 'default', name: 'Home' }, { id: 'p2', name: 'Work' }];
+  const pc = await computer({ pro: true, store: { ...signedIn, 'dashboard-shortcuts': [mark(1, 'One')], 'dashboard-page-p2': { widgetVisibility: { rssFeeds: [feed('OnWork')] } },
+    'dashboard-settings': { pages, rssFeeds: [feed('OnHome')], customCss: '.a { color: red }', weatherApiKey: 'made-up-key' }, 'dashboard-widget-grid-v2': { search: { col: 1, row: 9 } } } });
+  let page = await pc.tab();
+  await add(page, 'Two');
+  await until(() => cloudNames() === 'One,Two');
+  pc.answer = false;
+  await press(page, 'reset-defaults');
+  const asked = pc.asked[0] || '';
+  check('reset: the question names all that goes', ['2 RSS feeds: OnWork, OnHome', '1 dashboard page: Work', 'the widget layout', 'custom CSS', 'saved keys'].every((what) => asked.includes(what)), asked);
+  check('reset: Cancel changes nothing', await feeds(page) === 'OnHome');
+  pc.answer = true;
+  const reloaded = page.waitForEvent('load');
+  await press(page, 'reset-defaults');
+  await reloaded; await ready(page);
+  await page.waitForTimeout(PUSH_WAIT);
+  await add(page, 'Three');
+  await page.waitForTimeout(PUSH_WAIT);
+  check('reset: the cloud copy stays as it was', cloudNames() === 'One,Two' && cloud.settings.rssFeeds.length === 1 && await feeds(page) === '' && await line(page) !== '', `${cloudNames()} ${await line(page)}`);
+  await press(page, 'cloud-signout-btn');
+  await signIn(page);
+  await page.waitForTimeout(PUSH_WAIT);
+  check('reset: and signing in again doesn\'t change that', cloudNames() === 'One,Two' && cloud.settings.rssFeeds.length === 1 && await feeds(page) === '', cloudNames());
+  pc.asked.length = 0;
+  await press(page, 'sync-notice-pull');
+  check('reset: Pull brings it all back', await feeds(page) === 'OnHome' && await page.evaluate(() => settings.weatherApiKey) === 'made-up-key' && pc.asked.length === 1 && pc.asked[0].includes('1 bookmark: Three'), pc.asked[0]);
+  await pc.context.close();
+}
+{
+  // The cloud copy holds one dashboard page. This one was rearranged here, and an older one comes back.
+  setCloud(null);
+  const pages = [{ id: 'default', name: 'Home' }, { id: 'p2', name: 'Work' }];
+  const pc = await computer({ pro: true, store: { ...signedIn, 'dashboard-shortcuts': [mark(1, 'One')], 'dashboard-settings': { pages } } });
+  const page = await pc.tab();
+  await page.evaluate(() => switchPage('p2'));
+  await page.evaluate(() => { document.querySelector('[data-widget="search"]').style.gridColumnStart = 1; document.querySelector('[data-widget="search"]').style.gridRowStart = 30; saveWidgetPositions(); });
+  await until(() => cloud?.widgetPositions.search?.row === 30);
+  await page.evaluate(() => switchPage('default'));
+  await until(() => cloud.settings.activePage === 'default');
+  setCloud({ ...cloud, settings: { ...cloud.settings, activePage: 'p2' }, widgetPositions: { search: { col: 1, row: 3 } }, shortcuts: [mark(1, 'One'), mark(2, 'Added')] });
+  pc.answer = false;
+  await press(page, 'cloud-pull-btn');
+  check('pages: Pull asks before it replaces another dashboard page\'s layout', pc.asked.length === 1 && pc.asked[0].includes('the widget layout'), pc.asked[0]);
+  await pc.context.close();
+}
+{
+  setCloud(null);
+  const pc = await computer({ store: signedIn });
+  const page = await pc.tab();
+  await add(page, 'One');
+  await until(() => cloudNames().endsWith('One'));
+  await page.evaluate(() => document.getElementById('settings-btn').click());
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => document.getElementById('theme-toggle-btn').click());
+  await add(page, 'Two');
+  check('settings: sync goes on after Esc closes Settings', await until(() => cloudNames().endsWith('One,Two')) && pc.asked.length === 0, cloudNames());
+  await page.evaluate(() => { document.getElementById('settings-btn').click(); settings.greetingName = 'Ann'; });
+  await page.keyboard.press('Escape');
+  check('settings: Esc asks about unsaved changes, as Back does', pc.asked.length === 1 && pc.asked[0].includes('unsaved changes') && await page.evaluate(() => JSON.parse(localStorage.getItem('dashboard-settings')).greetingName) === 'Ann', pc.asked[0]);
+  await pc.context.close();
+}
+for (const how of ['deleted in the other tab', 'missing from a pulled copy']) {
+  setCloud(null);
+  const pages = [{ id: 'default', name: 'Home' }, { id: 'p2', name: 'Work' }];
+  const pc = await computer({ pro: true, store: { ...signedIn, 'dashboard-shortcuts': [mark(1, 'One')], 'dashboard-settings': { pages, rssFeeds: [feed('OnHome')] }, 'dashboard-page-p2': { widgetVisibility: { rssFeeds: [feed('OnWork')] } } } });
+  const [a, b] = [await pc.tab(), await pc.tab()];
+  await add(a, 'Two');
+  await until(() => cloudNames() === 'One,Two');
+  const home = cloud;
+  await b.evaluate(() => switchPage('p2'));
+  await until(() => cloud.settings.activePage === 'p2');
+  if (how.startsWith('deleted')) await a.evaluate(() => deletePage('p2'));
+  else { setCloud({ ...home, settings: { ...home.settings, pages: [pages[0]] } }); await press(a, 'cloud-pull-btn'); }
+  await b.evaluate(() => { settings.greetingName = 'Ann'; saveSettings(); });
+  await b.waitForTimeout(600);
+  const open = await b.evaluate(() => { const s = JSON.parse(localStorage.getItem('dashboard-settings')); return [s.activePage, s.greetingName, s.rssFeeds.map((f) => f.name).join(), settings.activePage].join(' '); });
+  check(`pages: an open page ${how} gives way to Home`, open === 'default Ann OnHome default', open);
+  await pc.context.close();
+}
+{
+  // Two people, one browser. The second one's cloud copy opens on a page of its own.
+  setCloud(null);
+  const pc = await computer({ pro: true, store: { ...signedIn, 'dashboard-shortcuts': [mark(1, 'One')], 'dashboard-settings': { rssFeeds: [feed('Hers')] } } });
+  const [page, other] = [await pc.tab(), await pc.tab()];
+  await add(page, 'Two');
+  await until(() => cloudNames() === 'One,Two');
+  await press(page, 'cloud-signout-btn');
+  await page.evaluate(() => localStorage.setItem('fake-uid', 'u2'));
+  setCloud({ settings: { pages: [{ id: 'default', name: 'Home' }, { id: 'p9', name: 'Club' }], activePage: 'p9', rssFeeds: [feed('His')] }, shortcuts: [mark(1, 'His')], widgetPositions: {} });
+  await signIn(page);
+  check('accounts: the question names the first person\'s feeds', pc.asked.length === 1 && pc.asked[0].includes('1 RSS feed: Hers'), pc.asked[0]);
+  await page.evaluate(() => switchPage('default'));
+  await page.waitForTimeout(PUSH_WAIT);
+  await other.evaluate(() => { settings.greetingName = 'Bob'; saveSettings(); });
+  await page.waitForTimeout(PUSH_WAIT);
+  check('accounts: and they don\'t reach the second person\'s dashboard or cloud copy', !(await feeds(page)).includes('Hers') && !(await feeds(other)).includes('Hers') && !JSON.stringify(cloud).includes('Hers'), JSON.stringify(cloud.settings.rssFeeds));
+  await pc.context.close();
+}
+{
+  setCloud(cloudCopy(mark(1, 'Work')));
+  const pc = await computer();
+  const page = await pc.tab();
+  await add(page, 'Recipe');
+  pc.answer = false;
+  await signIn(page);
+  check('sync: a new computer\'s question names the person\'s own bookmark, not the built-in ones', pc.asked.length === 1 && /bookmarks?: Recipe/.test(pc.asked[0]), pc.asked[0]);
+  await pc.context.close();
+}
+{
+  setCloud(cloudCopy(mark(1, 'Work')));
+  const pc = await computer();
+  const page = await pc.tab();
+  await page.evaluate(() => { document.getElementById('theme-toggle-btn').click(); document.getElementById('theme-toggle-btn').click(); });
+  await signIn(page);
+  check('sync: a new computer with nothing of its own is not asked', pc.asked.length === 0 && await names(page) === 'Work', pc.asked[0]);
+  await pc.context.close();
+}
+{
+  setCloud(null);
+  const pc = await computer({ store: { ...signedIn, 'dashboard-shortcuts': [mark(1, 'One'), mark(2, 'Wiki')] } });
+  const page = await pc.tab();
+  await add(page, 'Three');
+  await until(() => cloudNames() === 'One,Wiki,Three');
+  await page.evaluate(() => openEditShortcut(2));
+  setCloud({ ...cloud, shortcuts: [mark(1, 'One'), mark(2, 'Wiki', { url: 'https://other.example.test/' }), mark(3, 'Three')] });
+  await press(page, 'cloud-pull-btn');
+  await page.fill('#shortcut-name', 'Renamed');
+  await page.click('#shortcut-form button[type=submit]');
+  check('sync: nor over one with the same name and another address', await names(page) === 'One,Wiki,Three,Renamed', await names(page));
+
+  await page.evaluate(() => { // Fill the store to its last character.
+    let fill = 'x'.repeat(4000000);
+    for (let step = 2000000; step >= 1; step = Math.floor(step / 2)) for (;;) { try { localStorage.setItem('filler', fill + 'x'.repeat(step)); fill += 'x'.repeat(step); } catch { break; } }
+  });
+  pc.asked.length = 0;
+  await add(page, 'Full');
+  await page.click('#shortcut-form button[type=submit]');
+  const told = pc.asked.slice();
+  await page.evaluate(() => localStorage.removeItem('filler'));
+  await page.click('#shortcut-form button[type=submit]');
+  check('bookmarks: with a full browser store, each press says it wasn\'t saved', told.length === 2 && /wasn't saved/.test(told[0]), told.join(' | '));
+  check('bookmarks: and it is saved once when there is room', await names(page) === 'One,Wiki,Three,Renamed,Full', await names(page));
+  await pc.context.close();
+}
+{
+  setCloud(null);
+  const pc = await computer({ store: signedIn });
+  const [a, b] = [await pc.tab(), await pc.tab()];
+  await a.evaluate(() => { settings.stockSymbols = 'AAPL,GOOGL,MSFT,AMZN,IBM'; saveSettings(); });
+  await b.evaluate(() => { settings.stockSymbols = 'AAPL,MSFT,AMZN,KO'; saveSettings(); });
+  const symbols = await b.evaluate(() => JSON.parse(localStorage.getItem('dashboard-settings')).stockSymbols);
+  check('tabs: a stock symbol added in each tab', symbols === 'AAPL,MSFT,AMZN,KO,IBM', symbols);
+  const ms = await a.evaluate(() => {
+    const copy = (n) => ({ settings, widgetPositions: {}, shortcuts: Array.from({ length: 1000 }, (_, i) => ({ id: i, name: `Name ${i}`, url: `https://site${i}.example.test/${n}` })) });
+    const [mine, theirs] = [copy(''), copy('')];
+    theirs.shortcuts[5].name = 'Changed';
+    const start = performance.now();
+    planSync('edit', mine, theirs, { uid: 'u1', owner: 'u1' });
+    return performance.now() - start;
+  });
+  check('sync: comparing 1,000 bookmarks doesn\'t freeze the page', ms < 500, `${Math.round(ms)} ms`);
   await pc.context.close();
 }
 
@@ -461,6 +684,8 @@ for (const yes of [false, true]) {
   setCloud({ ...cloud, shortcuts: [mark(1, 'Elsewhere')] });
   pc.answer = false;
   await add(c, 'Here');
+  await until(() => line(c));
+  await press(c, 'sync-notice-close');
   check('tabs: sync paused in one tab shows as paused in the other', await until(async () => (await status(c)).startsWith('Paused')) &&
     await until(async () => (await status(a)).startsWith('Paused'), 1000), `${await status(c)} | ${await status(a)}`);
   await pc.context.close();
