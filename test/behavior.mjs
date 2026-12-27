@@ -590,6 +590,18 @@ const settled = (page) => page.waitForTimeout(500);
   await pc.context.close();
 }
 
+{
+  const pc = await computer({ store: { 'dashboard-settings': { showFavorites: false }, 'dashboard-shortcuts': [mark(1, 'Private')] } });
+  const page = await pc.tab();
+  await settled(page);
+  const icons = () => askedOf(pc, 'www.google.com') + askedOf(pc, 'cdn.jsdelivr.net');
+  check('hidden: with the bookmarks off, no icon is fetched', icons() === 0, pc.outside);
+  check('hidden: and they stay saved', await names(page) === 'Private');
+  await page.evaluate(() => { settings.showFavorites = true; applySettings(); });
+  check('hidden: they come back, with their icons, when they are turned on', await until(() => icons() > 0) && await shown(page) === 'Private');
+  await pc.context.close();
+}
+
 await browser.close();
 check('no uncaught page errors', errors.length === 0, errors[0]);
 let failed = 0;

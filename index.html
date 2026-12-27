@@ -7314,6 +7314,8 @@
 
         function renderShortcuts() {
             const container = document.getElementById('shortcuts-grid');
+            // Each icon's address names a bookmarked site, so a hidden card fetches none.
+            if (!settings.showFavorites) { container.innerHTML = ''; return; }
             const hasFolders = isExtensionSubscriptionActive() && shortcutFolders.length > 0;
             // Folders don't sync, so a pulled bookmark can name one this computer
             // doesn't have. Show it with the ungrouped ones instead of nowhere.
