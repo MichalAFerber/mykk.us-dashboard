@@ -77,7 +77,7 @@ Each toolbar button can be independently shown or hidden.
 
 ### Cloud Sync
 
-- **Google Sign-In** — optional sign-in to sync settings and bookmarks across all your devices automatically
+- **Google Sign-In** — optional sign-in that saves your settings and bookmarks to a cloud copy as you change them. To get them on another computer, sign in there and press Pull from Cloud. Notes, tasks, folders, and the layouts of your other pages don't sync
 - **Push / Pull** — manually push or pull settings to/from the cloud
 - **Export / Import** — download settings as JSON or import from a file to transfer between devices without signing in
 

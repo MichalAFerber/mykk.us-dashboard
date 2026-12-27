@@ -1354,7 +1354,9 @@
         @media (min-width: 901px) {
             .shortcuts-grid {
                 align-self: stretch;
+                margin-bottom: 26px; /* the add button and the arrow sit here, not on a bookmark or the scroll bar */
                 overflow-y: auto;
+                scroll-padding: 4px; /* room for the focus ring */
                 scrollbar-width: thin;
                 scrollbar-color: rgba(128, 128, 128, 0.6) transparent;
             }
@@ -1378,9 +1380,6 @@
         }
         .shortcuts-section.has-more .shortcuts-more {
             display: flex;
-        }
-        .shortcuts-section.has-more .shortcuts-grid {
-            mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
         }
 
         /* Lapsed Pro notice */
@@ -5963,7 +5962,11 @@
         // One push or pull at a time, in the order asked for.
         let cloudQueue = Promise.resolve();
         function cloudTask(task) {
-            cloudQueue = cloudQueue.then(task);
+            // One that fails must not stop the ones after it.
+            cloudQueue = cloudQueue.then(task).catch(err => {
+                console.error('Cloud sync error:', err);
+                updateCloudSyncUI('error');
+            });
             return cloudQueue;
         }
 
@@ -10667,7 +10670,6 @@
 
         function closeOverlay(el) {
             el.classList.remove('active');
-            if (el.id === 'paint-lightbox' && reloadWhenPaintCloses) window.location.reload();
             releaseFocusTrap(el);
             if (previousFocusElement) {
                 previousFocusElement.focus();
@@ -11590,11 +11592,17 @@
             }
         }
 
-        // A timed reload would erase an open drawing, so it waits for Paint to close.
-        let reloadWhenPaintCloses = false;
+        // A timed reload would lose anything unfinished, so it waits until nothing is.
+        function hasUnfinishedWork() {
+            const typing = document.activeElement;
+            return ['paint-lightbox', 'notepad-lightbox', 'shortcut-modal', 'settings-page']
+                .some(id => document.getElementById(id).classList.contains('active')) ||
+                document.getElementById('todo-input').value !== '' ||
+                (typing.matches('input[type="text"]') && typing.value !== '');
+        }
 
-        function reloadAfterDrawing() {
-            if (document.getElementById('paint-lightbox').classList.contains('active')) reloadWhenPaintCloses = true;
+        function reloadWhenIdle() {
+            if (hasUnfinishedWork()) setTimeout(reloadWhenIdle, 30000);
             else window.location.reload();
         }
 
@@ -11605,7 +11613,7 @@
             stopAutoRefresh();
             if (settings.autoRefresh && settings.autoRefreshMinutes > 0) {
                 autoRefreshTimer = setTimeout(() => {
-                    reloadAfterDrawing();
+                    reloadWhenIdle();
                 }, settings.autoRefreshMinutes * 60 * 1000);
             }
         }
@@ -11627,7 +11635,7 @@
             const now = new Date();
             // Next local midnight, plus a 5s cushion so the clock has ticked over.
             const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 5, 0);
-            midnightRefreshTimer = setTimeout(reloadAfterDrawing, nextMidnight - now);
+            midnightRefreshTimer = setTimeout(reloadWhenIdle, nextMidnight - now);
         }
 
         // ============ Initialize ============

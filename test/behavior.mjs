@@ -4,7 +4,7 @@
 // NO REQUEST LEAVES THIS MACHINE: Google sign-in and Firestore are the stand-ins
 // below, and everything else gets an empty answer. One browser context is one
 // computer; two pages in a context are two tabs.
-/* global settings, shortcuts, saveSettings, openEditShortcut, updateIntegrationsVisibility */ // the page's own
+/* global settings, shortcuts, saveSettings, applySettings, openEditShortcut, updateIntegrationsVisibility */ // the page's own
 import { chromium } from 'playwright';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -57,6 +57,7 @@ const FIREBASE = `(() => {
 const browser = await chromium.launch({
   ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),
   args: ['--host-resolver-rules=MAP * ~NOTFOUND'],
+  ignoreDefaultArgs: ['--hide-scrollbars'], // people have scrollbars
 });
 const results = [];
 const check = (name, ok, detail) => results.push([name, Boolean(ok), detail]);
@@ -227,6 +228,24 @@ for (const ok of [false, true]) {
   await pc.context.close();
 }
 
+{
+  setCloud(null);
+  const pc = await computer({ store: { 'fake-user': { uid: 'u1' } } });
+  const page = await pc.tab();
+  await add(page, 'One');
+  await until(() => cloudNames().endsWith('One'));
+  await page.evaluate(() => localStorage.setItem('dashboard-widget-grid-v2', '{"date":'));
+  await add(page, 'Two');
+  await page.waitForTimeout(PUSH_WAIT);
+  check('sync: a damaged saved layout shows a sync error and leaves the cloud alone',
+    await status(page) === 'Sync error' && cloudNames().endsWith('One'), `${await status(page)} | ${cloudNames()}`);
+  await page.evaluate(() => localStorage.removeItem('dashboard-widget-grid-v2'));
+  await add(page, 'Three');
+  check('sync: and sync goes on once the layout is readable again', await until(() => cloudNames().endsWith('One,Two,Three')) &&
+    await until(async () => await status(page) === 'Synced just now'), `${await status(page)} | ${cloudNames()}`);
+  await pc.context.close();
+}
+
 // ---- Folders don't sync, so no bookmark may hide behind one ----
 {
   const pc = await computer({ pro: true, store: {
@@ -294,24 +313,54 @@ for (const ok of [false, true]) {
   await pc.context.close();
 }
 
-// ---- A timed reload waits for an open drawing ----
+// ---- A timed reload waits for unfinished work ----
 {
-  const pc = await computer();
+  const pc = await computer({ pro: true });
   const page = await pc.context.newPage();
   await page.clock.install({ time: new Date('2026-12-27T23:59:00') });
-  await page.goto(`${HOSTED}/`);
-  await page.clock.runFor(3000);
-  await page.evaluate(() => { document.getElementById('paint-btn').click(); window.stillHere = true; });
-  await page.clock.runFor(120000);
-  const kept = await page.evaluate(() => window.stillHere === true);
-  const reloaded = page.waitForEvent('load', { timeout: 5000 }).then(() => true, () => false);
-  await page.evaluate(() => document.getElementById('close-paint').click()).catch(() => {});
-  check('midnight: an open drawing survives, and the page reloads when Paint closes', kept && await reloaded);
-  await page.clock.runFor(3000);
-  await page.evaluate(() => { window.stillHere = true; });
-  const again = page.waitForEvent('load', { timeout: 5000 }).then(() => true, () => false);
-  await page.clock.runFor(24 * 3600 * 1000).catch(() => {});
-  check('midnight: with no drawing open the page still reloads', await again);
+  let loads = 0;
+  page.on('load', () => { loads++; });
+  // Runs the page's clock and says whether that reloaded it.
+  const reloadsWithin = async (ms) => {
+    const before = loads;
+    await page.clock.runFor(ms).catch(() => {}); // a reload cuts the run short
+    await page.waitForTimeout(400);
+    return loads > before;
+  };
+  // Opens the page just before midnight, runs past it, and says whether it reloaded.
+  const pastMidnight = async (before) => {
+    await page.clock.setSystemTime(new Date('2026-12-27T23:59:00'));
+    await page.goto(`${HOSTED}/`);
+    await page.clock.runFor(3000);
+    await page.evaluate(() => { settings.showTodos = settings.showFocus = true; applySettings(); });
+    await before();
+    return reloadsWithin(120000);
+  };
+  const reloadsAfter = async (finish) => {
+    await finish();
+    return reloadsWithin(60000);
+  };
+  const click = (id) => page.evaluate((i) => document.getElementById(i).click(), id);
+  check('reload: with nothing unfinished the page reloads after midnight', await pastMidnight(async () => {}));
+  const work = [
+    ['an open drawing', () => click('paint-btn'), async () => true, () => click('close-paint')],
+    ['a note being typed', async () => { await click('notepad-btn'); await page.fill('#notepad-textarea', 'half a note'); },
+      () => page.evaluate(() => document.getElementById('notepad-lightbox').classList.contains('active') && document.getElementById('notepad-textarea').value === 'half a note'), () => click('close-notepad')],
+    ['a task being typed', () => page.fill('#todo-input', 'half a task'), async () => await page.inputValue('#todo-input') === 'half a task', () => page.press('#todo-input', 'Enter')],
+    ['a focus being typed', () => page.fill('#focus-input', 'half a focus'), async () => await page.inputValue('#focus-input') === 'half a focus', () => page.press('#focus-input', 'Enter')],
+    ['a bookmark being typed', async () => { await click('add-shortcut-btn'); await page.fill('#shortcut-name', 'Half'); },
+      async () => await page.inputValue('#shortcut-name') === 'Half', () => page.keyboard.press('Escape')],
+    ['open settings', () => click('settings-btn'), async () => true, () => page.keyboard.press('Escape')],
+  ];
+  for (const [name, start, kept, finish] of work) {
+    const lost = await pastMidnight(start);
+    check(`reload: ${name} survives midnight`, !lost && await kept());
+    check(`reload: and the page reloads once it is finished (${name})`, !lost && await reloadsAfter(finish));
+  }
+  await page.evaluate(() => { localStorage.setItem('notepad', ''); document.getElementById('notepad-btn').click(); });
+  await page.fill('#notepad-textarea', 'kept');
+  await page.reload();
+  check('reload: a note is saved as it is typed', await page.evaluate(() => localStorage.getItem('notepad')) === 'kept');
   await pc.context.close();
 }
 
@@ -337,6 +386,52 @@ for (const width of [901, 1280, 1440, 1920]) {
   const card = await page.locator('#shortcuts-widget').boundingBox();
   check(`bookmarks @${width}px: the arrow shows there are more and leads to the last one`,
     start && !(await more()) && box.y + box.height <= card.y + card.height, JSON.stringify({ start, box, card }));
+  await pc.context.close();
+}
+// The same card, used with the keyboard and a real mouse.
+{
+  const pc = await computer({ store: { 'dashboard-shortcuts': Array.from({ length: 30 }, (_, i) => mark(i + 1, `S${i + 1}`)) } });
+  const page = await pc.tab();
+  const top = () => page.$eval('#shortcuts-grid', (g) => g.scrollTop);
+  const order = async () => (await names(page)).split(',');
+  // The focused bookmark must be whole: inside the card, and clear of the arrow and the add button.
+  const whole = () => page.evaluate(() => {
+    const t = document.activeElement.closest('.shortcut'); if (!t) return 'no bookmark has focus';
+    const r = t.getBoundingClientRect(); const g = document.getElementById('shortcuts-grid').getBoundingClientRect();
+    const floor = Math.min(g.bottom, document.getElementById('add-shortcut-btn').getBoundingClientRect().top);
+    return r.top >= g.top - 1 && r.bottom <= floor + 1 ? '' : `${t.dataset.id}: ${r.top}-${r.bottom} in ${g.top}-${floor}`;
+  });
+  for (const [key, back] of [['Tab', 'Shift+Tab'], ['ArrowDown', 'ArrowUp']]) {
+    await page.focus('.shortcut[data-id="1"]');
+    const bad = [];
+    for (const k of [...Array(29).fill(key), ...Array(29).fill(back)]) { await page.keyboard.press(k); await page.waitForTimeout(30); const w = await whole(); if (w) bad.push(w); }
+    check(`bookmarks: ${key} and ${back} show each bookmark whole`, bad.length === 0, `${bad.length}: ${bad[0]}`);
+  }
+
+  await page.$eval('#shortcuts-grid', (g) => { g.scrollTop = g.scrollHeight; });
+  await page.waitForTimeout(100);
+  const at = await top();
+  const mid = async (id) => { const b = await page.locator(`.shortcut[data-id="${id}"]`).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  const drag = async (from, to, steps = 8) => { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(...to, { steps }); await page.mouse.up(); };
+  await drag(await mid(30), await mid(27));
+  check('bookmarks: dragging works in the scrolled card, and it stays scrolled',
+    (await order()).slice(-4).join() === 'S30,S27,S28,S29' && at > 0 && Math.abs(await top() - at) < 2, `${(await order()).slice(-5)} top ${at} -> ${await top()}`);
+
+  const card = () => page.locator('#shortcuts-widget').boundingBox();
+  const was = await card();
+  const bar = [was.x + was.width - 14, was.y + was.height - 60];
+  await page.$eval('#shortcuts-grid', (g) => { g.scrollTop = g.scrollHeight; });
+  await page.waitForTimeout(200);
+  await drag(bar, [bar[0], was.y + 20]);
+  await page.waitForTimeout(200);
+  const afterBar = await card();
+  check('bookmarks: the scroll bar scrolls and doesn\'t resize the card',
+    afterBar.height === was.height && afterBar.width === was.width && await top() < at / 2, JSON.stringify([was, afterBar, await top()]));
+  await drag([was.x + was.width - 8, was.y + was.height - 8], [was.x + was.width - 8, was.y + was.height + 220]);
+  const taller = await card();
+  check('bookmarks: the corner still resizes the card', taller.height > was.height + 150, JSON.stringify([was, taller]));
+  await drag([taller.x + 60, taller.y + taller.height - 4], [taller.x + 60, taller.y + taller.height + 500]);
+  check('bookmarks: the arrow goes away once they all fit', await until(async () => !(await page.isVisible('#shortcuts-more'))), JSON.stringify(await card()));
   await pc.context.close();
 }
 {
