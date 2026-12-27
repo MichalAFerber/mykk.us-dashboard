@@ -1421,6 +1421,9 @@
             background: var(--modal-bg);
             z-index: 900;
         }
+        body.theme-light .sync-notice .weather-setup-btn {
+            background: rgba(0, 0, 0, 0.08);
+        }
 
         /* Add shortcut FAB (bottom-right of shortcuts widget) */
         .add-shortcut-fab {
@@ -6198,10 +6201,10 @@
 
             // Edits made elsewhere to an unchanged copy come in unasked. A question names them all
             // the same. The last sync says nothing about a dashboard page that wasn't open in it.
-            // The built-in bookmarks count once they have been synced.
+            // The built-in bookmarks are no reason to ask until they have been synced.
             const local = { fromHere: true, everyPage: foreign, stock: !!base };
             const gone = whatIsLost(mine, theirs, { ...local, newer: untouched, newerPage: untouched && base.page === openPage(theirs) });
-            const lostHere = gone.length ? whatIsLost(mine, theirs, local) : gone;
+            const lostHere = gone.length ? whatIsLost(mine, theirs, { ...local, stock: true }) : gone;
             const lostThere = whatIsLost(theirs, mine, { fromHere: false });
             const backHere = wouldComeBack(record, itemsHere, itemsThere);
             const backThere = wouldComeBack(record, itemsThere, itemsHere);
@@ -6700,7 +6703,7 @@
                         return mine && theirs && id !== openPage(data) && !same(sorted(mine), sorted(theirs));
                     });
                     if (pages.length) lost.push('the feeds, widgets, and layout on ' + namedItems(pages, 'other dashboard page'));
-                    if (lost.length && !confirm(['Import this file?', `OK removes or replaces these on this computer${cloudSyncState.user && !cloudRecord().paused ? ', and then in your cloud copy' : ''}:\n` +
+                    if (lost.length && !confirm(['Import this file?', `OK removes or replaces these on this computer${cloudSyncState.user && !cloudRecord().paused && !cloudRecord().held ? ', and then in your cloud copy' : ''}:\n` +
                         lost.map(line => '\u2022 ' + line).join('\n'), 'Cancel changes nothing.'].join('\n\n'))) return;
                     if (data.settings) {
                         settings = { ...copyDefaults(), ...data.settings };

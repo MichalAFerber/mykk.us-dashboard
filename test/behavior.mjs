@@ -554,6 +554,15 @@ for (const how of ['deleted in the other tab', 'missing from a pulled copy']) {
   await pc.context.close();
 }
 {
+  setCloud(cloudCopy(mark(1, 'Work')));
+  const pc = await computer({ store: { 'dashboard-settings': { rssFeeds: [feed('Mine')] } } });
+  const page = await pc.tab();
+  pc.answer = false;
+  await signIn(page);
+  check('sync: a question about something else names the built-in bookmarks too', pc.asked.length === 1 && pc.asked[0].includes('1 RSS feed: Mine') && pc.asked[0].includes('6 bookmarks: '), pc.asked[0]);
+  await pc.context.close();
+}
+{
   setCloud(null);
   const pc = await computer({ store: { ...signedIn, 'dashboard-shortcuts': [mark(1, 'One'), mark(2, 'Wiki')] } });
   const page = await pc.tab();
