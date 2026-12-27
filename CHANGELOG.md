@@ -2,6 +2,11 @@
 
 All notable changes to the MyKK Dashboard.
 
+## December 27, 2026
+
+### Security
+- **A saved RSS feed's address no longer leaves the page without Pro.** The widget was hidden, but the page still fetched its feed, through `api.rss2json.com` when there was no extension. Feeds saved earlier, imported, or synced now stay in the settings and load only while Pro is active.
+
 ## September 2, 2026
 
 ### Fixed

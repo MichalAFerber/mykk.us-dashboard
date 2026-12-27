@@ -63,12 +63,14 @@ const results = [];
 const check = (name, ok, detail) => results.push([name, Boolean(ok), detail]);
 const errors = [];
 
+const RSS = { status: 'ok', items: [{ title: 'Made-up headline', link: 'https://news.example.test/1' }] };
+
 // A computer: its own storage, its own answers to the page's questions.
-async function computer({ store = {}, pro = null, width = 1280, height = 800, now } = {}) {
+async function computer({ store = {}, pro = null, version = '1.0.9', width = 1280, height = 800, now } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block' });
-  const pc = { context, asked: [], answer: true, offline: false };
+  const pc = { context, asked: [], answer: true, offline: false, feedServices: [] };
   if (now) await context.clock.setFixedTime(new Date(now));
-  await context.addInitScript(([data, active]) => {
+  await context.addInitScript(([data, active, ext]) => {
     if (location.origin !== 'https://start.mykk.us') return;
     if (!localStorage.getItem('seeded')) {
       localStorage.setItem('seeded', '1');
@@ -76,8 +78,8 @@ async function computer({ store = {}, pro = null, width = 1280, height = 800, no
     }
     if (active !== null) document.addEventListener('DOMContentLoaded', () => setTimeout(() => window.setPro(active), 0));
     window.setPro = (on) => document.dispatchEvent(new CustomEvent('mykk-extension-status',
-      { detail: { installed: true, version: '1.0.9', subscription: { active: on, plan: on ? 'pro' : null } } }));
-  }, [store, pro]);
+      { detail: { installed: true, version: ext, subscription: { active: on, plan: on ? 'pro' : null } } }));
+  }, [store, pro, version]);
   await context.route('**/*', async (route) => {
     const req = route.request();
     const url = new URL(req.url());
@@ -94,6 +96,10 @@ async function computer({ store = {}, pro = null, width = 1280, height = 800, no
         return route.fulfill({ status: 200, headers, body: '{}' });
       }
       return route.fulfill({ status: 200, headers, body: JSON.stringify({ doc: sorted(cloud), version: cloudVersion }) });
+    }
+    if (/rss2json|corsproxy|allorigins/.test(url.host)) {
+      pc.feedServices.push(url.host);
+      return route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(RSS) });
     }
     const type = { script: 'text/javascript', stylesheet: 'text/css' }[req.resourceType()];
     const body = url.pathname.endsWith('/firebase-app-compat.js') ? FIREBASE : '';
@@ -461,6 +467,87 @@ for (const width of [901, 1280, 1440, 1920]) {
   await page.evaluate(() => updateIntegrationsVisibility());
   check('Pro notice: stays closed once dismissed', !(await notice(page)));
   await pc.context.close();
+}
+
+// ---- RSS feeds: without Pro, a saved feed's address goes to nobody ----
+{
+  const feeds = [{ id: 'rss-1', name: 'News', url: 'https://news.example.test/private.xml', enabled: true, refreshInterval: 30 }];
+  const store = { 'dashboard-settings': { rssFeeds: feeds } };
+  const HANDSHAKE = 3500; // with no extension, a feed used to go out 2.5 s after the page started
+  // Stands in for the extension's side of the data bridge.
+  const answerFeeds = (page) => page.evaluate((data) => {
+    window.feedAsks = 0;
+    document.addEventListener('mykk-data-request', (e) => {
+      window.feedAsks++;
+      document.dispatchEvent(new CustomEvent('mykk-data-response', { detail: { id: e.detail.id, ok: true, data } }));
+    });
+  }, RSS);
+  const asks = (page) => page.evaluate(() => window.feedAsks);
+  const headline = (page) => page.getByText('Made-up headline').isVisible();
+  const kept = (page) => page.evaluate(() => JSON.stringify(JSON.parse(localStorage.getItem('dashboard-settings')).rssFeeds));
+  const halfAnHour = async (page) => { await page.clock.fastForward(31 * 60 * 1000); await page.waitForTimeout(300); };
+  const openWithClock = async (options) => {
+    const pc = await computer({ store, ...options });
+    await pc.context.clock.install({ time: new Date('2026-12-28T12:00:00') });
+    const page = await pc.tab();
+    await answerFeeds(page);
+    return [pc, page];
+  };
+
+  const none = await computer({ store });
+  let page = await none.tab();
+  await page.waitForTimeout(HANDSHAKE);
+  await page.evaluate(() => { saveSettings(); applySettings(); });
+  await page.waitForTimeout(300);
+  check('RSS: with no extension, a saved feed goes to nobody', none.feedServices.length === 0, none.feedServices);
+  check('RSS: and stays in the settings', await kept(page) === JSON.stringify(feeds), await kept(page));
+  await none.context.close();
+
+  const [idle, open] = await openWithClock({});
+  await open.clock.runFor(HANDSHAKE);
+  await halfAnHour(open);
+  check('RSS: nor half an hour later', idle.feedServices.length === 0, idle.feedServices);
+  await idle.context.close();
+
+  const importer = await computer();
+  page = await importer.tab();
+  await page.setInputFiles('#import-file', { name: 'mykk.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ settings: { rssFeeds: feeds } })) });
+  await page.waitForFunction(() => localStorage.getItem('dashboard-settings')?.includes('private.xml'));
+  await page.waitForLoadState('load');
+  await ready(page);
+  await page.waitForTimeout(HANDSHAKE);
+  check('RSS: an imported feed goes to nobody either', importer.feedServices.length === 0, importer.feedServices);
+  check('RSS: and is saved', await kept(page) === JSON.stringify(feeds), await kept(page));
+  await importer.context.close();
+
+  const [free, freePage] = await openWithClock({ pro: false });
+  await freePage.evaluate(() => applySettings());
+  await halfAnHour(freePage);
+  check('RSS: with the extension and no Pro, the page asks nobody', free.feedServices.length === 0 && await asks(freePage) === 0,
+    `${free.feedServices} asks ${await asks(freePage)}`);
+  await freePage.evaluate(() => { window.setPro(true); applySettings(); });
+  check('RSS: the feeds load once Pro is on and the page is drawn again, with no reload',
+    await until(() => headline(freePage)) && free.feedServices.length === 0, `asks ${await asks(freePage)}`);
+  await free.context.close();
+
+  for (const version of ['1.3.1', '1.0.5']) {
+    const old = version === '1.0.5';
+    const [pc, tab] = await openWithClock({ pro: true, version });
+    await tab.evaluate(() => { localStorage.removeItem('rss-cache-rss-1'); applySettings(); });
+    const sent = async () => (old ? pc.feedServices.length : asks(tab));
+    check(`RSS: Pro with extension ${version} still shows the feed`, await until(() => headline(tab)) && await sent() > 0 &&
+      (old ? pc.feedServices.every((h) => h === 'api.rss2json.com') : pc.feedServices.length === 0), pc.feedServices);
+    const before = await sent();
+    await halfAnHour(tab);
+    const during = await sent();
+    await tab.evaluate(() => window.setPro(false));
+    await halfAnHour(tab);
+    check(`RSS: extension ${version} refreshes the feed until Pro ends, then stops`, during > before && await sent() === during,
+      `${before}, ${during}, ${await sent()}`);
+    check(`RSS: and the open widget says why (${version})`, await tab.locator('#rss-content-rss-1').getByText("subscription isn't active").isVisible());
+    check(`RSS: the feed is still saved after Pro ends (${version})`, (await tab.evaluate(() => settings.rssFeeds.length)) === 1);
+    await pc.context.close();
+  }
 }
 
 await browser.close();

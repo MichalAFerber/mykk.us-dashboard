@@ -8422,6 +8422,12 @@
         async function loadRssFeed(feed, forceRefresh) {
             const content = document.getElementById('rss-content-' + feed.id);
             if (!content) return;
+            // Without Pro the widget is hidden, so the feed's address goes to nobody.
+            // The message is for a widget still open from before Pro ended.
+            if (!isExtensionSubscriptionActive()) {
+                content.innerHTML = notEntitledHtml('rss-setup');
+                return;
+            }
 
             // Check cache (skip on force refresh)
             const cacheKey = 'rss-cache-' + feed.id;
@@ -8452,7 +8458,7 @@
                     // Authenticated path: the extension fetches + parses the feed.
                     data = await mykkExtensionProxy('rss', { url: feed.url });
                 } else {
-                    // Fallback: third-party rss2json.
+                    // Fallback: third-party rss2json, for Pro on an extension older than 1.0.6.
                     const resp = await fetch('https://api.rss2json.com/v1/api.json?rss_url=' + encodeURIComponent(feed.url));
                     data = await resp.json();
                 }
