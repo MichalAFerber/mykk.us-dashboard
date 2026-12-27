@@ -11239,8 +11239,8 @@
                         saveSettings();
                         applySettings();
                     } else {
-                        // Discard: restore from snapshot
-                        Object.assign(settings, JSON.parse(settingsSnapshot));
+                        // Discard: go back to what is saved, which another tab may have added to
+                        Object.assign(settings, JSON.parse(settingsSnapshot), JSON.parse(JSON.stringify(settingsLastStored)));
                         applySettings(); // the theme, contrast, and custom CSS were shown live
                     }
                 }

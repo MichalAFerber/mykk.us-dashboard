@@ -632,6 +632,21 @@ for (const how of ['deleted in the other tab', 'missing from a pulled copy']) {
   await pc.context.close();
 }
 {
+  // Settings is open while another tab adds a feed, and this tab saves before the person discards.
+  setCloud(null);
+  const pc = await computer({ store: { 'dashboard-settings': { rssFeeds: [feed('Old')] } } });
+  const [a, b] = [await pc.tab(), await pc.tab()];
+  await a.evaluate(() => document.getElementById('settings-btn').click());
+  await b.evaluate((f) => { settings.rssFeeds.push(f); saveSettings(); }, feed('FromB'));
+  await a.evaluate(() => { document.getElementById('theme-toggle-btn').click(); settings.greetingName = 'No'; });
+  pc.answer = false;
+  await press(a, 'settings-back');
+  await a.evaluate(() => { settings.pageTitle = 'Mine'; saveSettings(); });
+  const kept = await a.evaluate(() => { const s = JSON.parse(localStorage.getItem('dashboard-settings')); return [s.rssFeeds.map((f) => f.name).join(), s.greetingName].join(' '); });
+  check('settings: discarding a change keeps what another tab saved', kept === 'Old,FromB ', kept);
+  await pc.context.close();
+}
+{
   setCloud(null);
   const pc = await computer({ store: signedIn });
   const [a, b] = [await pc.tab(), await pc.tab()];
