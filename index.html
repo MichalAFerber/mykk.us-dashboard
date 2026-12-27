@@ -6134,9 +6134,10 @@
             const lostThere = whatIsLost(theirs, mine, { fromHere: false });
             const backHere = wouldComeBack(record, itemsHere, itemsThere);
             const backThere = wouldComeBack(record, itemsThere, itemsHere);
+            const nothingToAsk = !lostHere.length && !backHere.length;
             const pull = () => ({ act: 'pull', question: ask('Use your cloud copy on this computer?',
                 ...(foreign ? ['What\'s on this computer was last synced with another account.'] : []), counts,
-                ...list('OK removes or replaces these on this computer:', lostHere.length || backHere.length ? lostHere : ['changes made here since the last sync']),
+                ...list('OK removes or replaces these on this computer:', lostHere),
                 ...list('You removed these here, and OK brings them back:', backHere)) });
             const push = () => ({ act: 'push', question: ask(foreign ? saveHere : 'Replace your cloud copy with what\'s on this computer?', counts,
                 ...list('OK removes or replaces these in the cloud copy:', lostThere),
@@ -6146,11 +6147,14 @@
             if (why === 'pull' || why === 'signin') {
                 if (nothingSavedHere()) return { act: 'pull' };
                 if (why === 'signin' && isKnown) return { act: 'push' };
-                if (!lostHere.length && (untouched || !record.base)) return { act: 'pull' };
+                if (nothingToAsk) return { act: 'pull' };
                 return why === 'signin' && pushIsSafe ? { act: 'push' } : pull();
             }
             if (pushIsSafe) return { act: 'push' };
-            return { load: { act: 'none', say: 'Different from your cloud copy. Choose Push or Pull.' }, edit: pull(), push: push() }[why];
+            if (why === 'push') return push();
+            // Both copies stay as they are, so there is nothing to ask yet.
+            if (why === 'load' || nothingToAsk) return { act: 'none', say: 'Different from your cloud copy. Choose Push or Pull.' };
+            return pull();
         }
 
         // Nobody has changed anything in this browser, so a pull has nothing to replace.
