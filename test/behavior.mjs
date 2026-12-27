@@ -602,6 +602,42 @@ const settled = (page) => page.waitForTimeout(500);
   await pc.context.close();
 }
 
+{
+  const pc = await computer({ store: { 'dashboard-settings': { showTwitter: true, twitterEmbedCode: 'https://x.com/example' } }, pro: true });
+  const page = await pc.tab();
+  const embedded = () => page.locator('#twitter-content iframe').count();
+  check('hidden: the X widget holds its page while it is shown', await until(async () => await embedded() === 1));
+  await page.evaluate(() => { window.setPro(false); applySettings(); });
+  check('hidden: and lets go of it when Pro ends', await embedded() === 0);
+  check('hidden: its code stays in the settings', await page.evaluate(() => settings.twitterEmbedCode) === 'https://x.com/example');
+  await pc.context.close();
+}
+
+{
+  // The rest of the widgets that use the internet, all set up.
+  const setUp = {
+    showStocks: true, stockSymbols: 'AAPL', showTwitter: true, twitterEmbedCode: 'https://x.com/example',
+    showDonetick: true, donetickUrl: 'https://chores.example.test', donetickApiToken: 'made-up',
+    icsFeeds: [{ id: 'ics-1', name: 'Work', url: 'https://cal.example.test/a.ics', enabled: true }],
+    iframeWidgets: [{ id: 'iframe-1', name: 'Page', url: 'https://embed.example.test/', enabled: true }],
+  };
+  const HOSTS = ['api.mykk.us', 'syndication.twitter.com', 'chores.example.test', 'cal.example.test', 'embed.example.test'];
+  const off = { ...setUp, showStocks: false, showTwitter: false, showDonetick: false,
+    icsFeeds: [{ ...setUp.icsFeeds[0], enabled: false }], iframeWidgets: [{ ...setUp.iframeWidgets[0], enabled: false }] };
+  const asks = async (values, pro) => {
+    const pc = await computer({ store: { 'dashboard-settings': values }, pro, version: '1.0.5', height: 3000 });
+    const page = await pc.tab();
+    await page.waitForTimeout(1500);
+    await pc.context.close();
+    return HOSTS.filter((h) => pc.outside.includes(h));
+  };
+  const all = await asks(setUp, true);
+  check('hidden: control: each of the others asks its own host when it is shown', all.length === HOSTS.length, all);
+  for (const [what, got] of [['no extension', await asks(setUp, null)], ['no Pro', await asks(setUp, false)], ['Pro and each one off', await asks(off, true)]]) {
+    check(`hidden: with ${what}, stocks, calendars, Donetick, X, and embedded pages ask nobody`, got.length === 0, got);
+  }
+}
+
 await browser.close();
 check('no uncaught page errors', errors.length === 0, errors[0]);
 let failed = 0;

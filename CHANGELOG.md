@@ -9,6 +9,7 @@ All notable changes to the MyKK Dashboard.
 - **The same for the weather.** Without Pro, the saved location and API key no longer go to OpenWeatherMap for a widget that isn't shown.
 - **Quotes are fetched only while the quote is shown.**
 - **Bookmark icons are fetched only while the bookmarks are shown.** An icon's address names the bookmarked site.
+- **The X widget stops its embedded page when it's hidden.**
 
 ## September 2, 2026
 
