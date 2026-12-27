@@ -1,0 +1,379 @@
+// What the dashboard does with a person's own data. Exit 1 on any failure.
+//
+// Serves the BUILT site (dist/, so run `bash build.sh` first) as start.mykk.us.
+// NO REQUEST LEAVES THIS MACHINE: Google sign-in and Firestore are the stand-ins
+// below, and everything else gets an empty answer. One browser context is one
+// computer; two pages in a context are two tabs.
+/* global settings, shortcuts, saveSettings, openEditShortcut, updateIntegrationsVisibility */ // the page's own
+import { chromium } from 'playwright';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const HOSTED = 'https://start.mykk.us';
+const html = readFileSync(join(process.cwd(), 'dist', 'index.html'), 'utf8')
+  // As build.sh does when the deploy has the real values.
+  .replace(/apiKey: '[^']*'/, "apiKey: 'made-up'").replace(/projectId: '[^']*'/, "projectId: 'made-up'");
+const PUSH_WAIT = 2600; // a save pushes 2 s later
+
+// ---- The cloud: one document, with Firestore's own key order ----
+let cloud = null;
+let cloudVersion = 0;
+const sorted = (v) => (Array.isArray(v) ? v.map(sorted)
+  : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+const setCloud = (doc) => { cloud = doc && JSON.parse(JSON.stringify(doc)); cloudVersion++; };
+const cloudNames = () => (cloud?.shortcuts || []).map((s) => s.name).join(',');
+
+const FIREBASE = `(() => {
+  const URL_ = 'https://cloud.test/doc';
+  const listeners = [];
+  let user = JSON.parse(localStorage.getItem('fake-user') || 'null');
+  const setUser = (u) => { user = u; u ? localStorage.setItem('fake-user', JSON.stringify(u)) : localStorage.removeItem('fake-user'); listeners.forEach((f) => f(u)); };
+  const read = async () => { const r = await fetch(URL_); if (!r.ok) throw new Error('unavailable'); return r.json(); };
+  const snap = (doc) => ({ exists: !!doc, data: () => doc });
+  const ref = { get: async () => snap((await read()).doc) };
+  const db = {
+    collection: () => ({ doc: () => ref }),
+    async runTransaction(fn) {
+      for (;;) {
+        const { doc, version } = await read();
+        let write = null;
+        const result = await fn({ get: async () => snap(doc), set: (r, data, opts) => { write = { data, fields: opts.mergeFields }; } });
+        if (!write) return result;
+        const body = JSON.stringify({ version, doc: { ...doc, ...Object.fromEntries(write.fields.map((f) => [f, write.data[f]])) } });
+        const res = await fetch(URL_, { method: 'POST', body });
+        if (res.ok) return result;
+      }
+    },
+  };
+  const auth = { onAuthStateChanged: (f) => { listeners.push(f); setTimeout(() => f(user), 0); },
+    signInWithPopup: async () => { setUser({ uid: 'u1', displayName: 'Ann Example', email: 'ann@example.test' }); return { user }; },
+    signOut: async () => setUser(null) };
+  window.firebase = { apps: [], initializeApp(o) { this.apps.push({ options: o }); return this.apps[0]; }, app() { return this.apps[0]; },
+    auth: Object.assign(() => auth, { GoogleAuthProvider: function () {} }),
+    firestore: Object.assign(() => db, { FieldValue: { serverTimestamp: () => Date.now() } }) };
+})();`;
+
+const browser = await chromium.launch({
+  ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),
+  args: ['--host-resolver-rules=MAP * ~NOTFOUND'],
+});
+const results = [];
+const check = (name, ok, detail) => results.push([name, Boolean(ok), detail]);
+const errors = [];
+
+// A computer: its own storage, its own answers to the page's questions.
+async function computer({ store = {}, pro = null, width = 1280, height = 800, now } = {}) {
+  const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block' });
+  const pc = { context, asked: [], answer: true, offline: false };
+  if (now) await context.clock.setFixedTime(new Date(now));
+  await context.addInitScript(([data, active]) => {
+    if (location.origin !== 'https://start.mykk.us') return;
+    if (!localStorage.getItem('seeded')) {
+      localStorage.setItem('seeded', '1');
+      for (const [k, v] of Object.entries(data)) localStorage.setItem(k, JSON.stringify(v));
+    }
+    if (active !== null) document.addEventListener('DOMContentLoaded', () => setTimeout(() => window.setPro(active), 0));
+    window.setPro = (on) => document.dispatchEvent(new CustomEvent('mykk-extension-status',
+      { detail: { installed: true, version: '1.0.9', subscription: { active: on, plan: on ? 'pro' : null } } }));
+  }, [store, pro]);
+  await context.route('**/*', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin === HOSTED) {
+      return url.pathname === '/' ? route.fulfill({ contentType: 'text/html', body: html }) : route.fulfill({ status: 404 });
+    }
+    if (url.host === 'cloud.test') {
+      const headers = { 'Access-Control-Allow-Origin': '*' };
+      if (pc.offline) return route.abort();
+      if (req.method() === 'POST') {
+        const { doc, version } = JSON.parse(req.postData());
+        if (version !== cloudVersion) return route.fulfill({ status: 409, headers });
+        setCloud(doc);
+        return route.fulfill({ status: 200, headers, body: '{}' });
+      }
+      return route.fulfill({ status: 200, headers, body: JSON.stringify({ doc: sorted(cloud), version: cloudVersion }) });
+    }
+    const type = { script: 'text/javascript', stylesheet: 'text/css' }[req.resourceType()];
+    const body = url.pathname.endsWith('/firebase-app-compat.js') ? FIREBASE : '';
+    return type ? route.fulfill({ contentType: type, body }) : route.fulfill({ status: 204 });
+  });
+  pc.tab = async () => {
+    const page = await context.newPage();
+    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('dialog', (d) => { pc.asked.push(d.message()); return pc.answer ? d.accept() : d.dismiss(); });
+    await page.goto(`${HOSTED}/`);
+    await ready(page);
+    return page;
+  };
+  return pc;
+}
+const ready = (page) => page.waitForFunction(() => document.getElementById('main-dashboard').style.visibility === '', null, { timeout: 15000 });
+const mark = (id, name, extra = {}) => ({ id, name, url: `https://${name.toLowerCase()}.example.test/`, target: '_self', folder: null, ...extra });
+const names = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('dashboard-shortcuts') || '[]').map((s) => s.name).join(','));
+const shown = (page) => page.$$eval('#shortcuts-grid .shortcut-name', (els) => els.map((e) => e.textContent).join(','));
+const status = (page) => page.evaluate(() => document.getElementById('cloud-sync-text').textContent);
+const add = async (page, name) => {
+  await page.evaluate(() => document.getElementById('add-shortcut-btn').click());
+  await page.fill('#shortcut-name', name);
+  await page.fill('#shortcut-url', `https://${name.toLowerCase()}.example.test/`);
+  await page.click('#shortcut-form button[type=submit]');
+};
+const signIn = async (page) => {
+  await page.evaluate(() => { document.getElementById('settings-btn').click(); document.getElementById('cloud-signin-btn').click(); });
+  await page.waitForTimeout(400);
+  await page.evaluate(() => document.getElementById('settings-back').click());
+};
+const press = async (page, id) => { await page.evaluate((i) => document.getElementById(i).click(), id); await page.waitForTimeout(400); };
+const until = async (fn, ms = 5000) => { for (let t = 0; t < ms; t += 100) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 100)); } return false; };
+const cloudCopy = (...marks) => ({ settings: { theme: 'light', icsFeeds: [{ id: 'ics-1', name: 'Work', url: 'https://cal.example.test/a.ics', enabled: true }] }, shortcuts: marks, widgetPositions: {} });
+
+// ---- Cloud sync: a sign-in pulls first, and nothing is replaced unasked ----
+{
+  setCloud(cloudCopy(mark(1, 'Work'), mark(2, 'Bank')));
+  const pc = await computer();
+  const page = await pc.tab();
+  await signIn(page);
+  check('sync: an unused computer gets the cloud copy at sign-in, with no question',
+    await names(page) === 'Work,Bank' && await shown(page) === 'Work,Bank' && pc.asked.length === 0, `${await shown(page)} asked ${pc.asked}`);
+  await add(page, 'Extra');
+  check('sync: and its next change keeps the calendar feeds in the cloud',
+    await until(() => cloudNames() === 'Work,Bank,Extra') && cloud.settings.icsFeeds.length === 1 && pc.asked.length === 0,
+    `${cloudNames()} asked ${pc.asked}`);
+  await page.reload(); await ready(page);
+  await add(page, 'Later');
+  check('sync: one computer on its own is never asked', await until(() => cloudNames().endsWith('Later')) && pc.asked.length === 0, pc.asked[0]);
+
+  // Another computer pushes. This one hasn't pulled that yet.
+  setCloud({ ...cloud, shortcuts: [...cloud.shortcuts, mark(9, 'Elsewhere')] });
+  pc.answer = false;
+  await add(page, 'Mine');
+  await page.waitForTimeout(PUSH_WAIT);
+  check('sync: a change made on another computer is not pushed over', cloudNames().endsWith('Elsewhere') && pc.asked.length === 1,
+    `${cloudNames()} asked ${pc.asked.length}`);
+  check('sync: Cancel keeps this computer\'s copy and says that sync is paused',
+    (await names(page)).endsWith('Later,Mine') && (await status(page)).startsWith('Paused'), `${await names(page)} | ${await status(page)}`);
+  await add(page, 'More');
+  await page.waitForTimeout(PUSH_WAIT);
+  check('sync: while paused, nothing is pushed and nobody is asked again', cloudNames().endsWith('Elsewhere') && pc.asked.length === 1);
+  await press(page, 'cloud-push-btn');
+  check('sync: Push asks before it replaces something this computer never had', cloudNames().endsWith('Elsewhere') && pc.asked.length === 2);
+  await press(page, 'cloud-pull-btn');
+  check('sync: Pull asks before it replaces something the cloud never had', (await names(page)).endsWith('More') && pc.asked.length === 3);
+  pc.answer = true;
+  await press(page, 'cloud-push-btn');
+  check('sync: OK pushes', cloudNames().endsWith('Mine,More'), cloudNames());
+  setCloud({ ...cloud, shortcuts: [mark(1, 'Newer')] });
+  pc.asked.length = 0;
+  await press(page, 'cloud-pull-btn');
+  check('sync: Pull with nothing new here just pulls', await names(page) === 'Newer' && pc.asked.length === 0, `${await names(page)} asked ${pc.asked}`);
+
+  pc.offline = true;
+  await add(page, 'Offline');
+  await page.waitForTimeout(PUSH_WAIT);
+  const failed = await status(page);
+  pc.offline = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  check('sync: a push that failed offline goes out when the connection returns',
+    failed === 'Push failed' && await until(() => cloudNames() === 'Newer,Offline'), `${failed} | ${cloudNames()}`);
+  await pc.context.close();
+}
+for (const ok of [false, true]) {
+  setCloud(cloudCopy(mark(1, 'Work')));
+  const pc = await computer({ store: { 'dashboard-shortcuts': [mark(1, 'Home')], 'dashboard-settings': { theme: 'dark' } } });
+  pc.answer = ok;
+  const page = await pc.tab();
+  await signIn(page);
+  await page.waitForTimeout(PUSH_WAIT);
+  check(`sync: signing in where both have something asks once (${ok ? 'OK' : 'Cancel'})`,
+    pc.asked.length === 1 && await names(page) === (ok ? 'Work' : 'Home') && cloudNames() === 'Work',
+    `asked ${pc.asked.length}, here ${await names(page)}, cloud ${cloudNames()}`);
+  check(`sync: and leaves the settings alone afterward (${ok ? 'OK' : 'Cancel'})`,
+    await page.evaluate(() => settings.theme) === (ok ? 'light' : 'dark'));
+  await pc.context.close();
+}
+{
+  setCloud(cloudCopy(mark(1, 'Work')));
+  const pc = await computer({ store: { 'fake-user': { uid: 'u1' }, 'dashboard-shortcuts': [mark(1, 'Home')] } });
+  pc.answer = false;
+  const page = await pc.tab();
+  await add(page, 'New');
+  await page.waitForTimeout(PUSH_WAIT);
+  check('sync: someone already signed in before this version is asked before the first push',
+    cloudNames() === 'Work' && await names(page) === 'Home,New' && pc.asked.length === 1, cloudNames());
+  await pc.context.close();
+}
+{
+  setCloud(null);
+  const pc = await computer({ store: { 'dashboard-settings': { iframeWidgets: [{ id: 'iframe-1', name: 'A', url: '', enabled: true }], widgetSizes: { 'iframe-1': { cols: 3, rows: 3 } } } } });
+  const page = await pc.tab();
+  await signIn(page);
+  await add(page, 'First');
+  const pushed = await until(() => cloud?.settings?.widgetSizes?.['iframe-1']);
+  await page.evaluate(() => { settings.iframeWidgets = []; delete settings.widgetSizes['iframe-1']; saveSettings(); });
+  check('sync: a removed widget leaves the cloud too', pushed && await until(() => !cloud.settings.widgetSizes['iframe-1']) && pc.asked.length === 0);
+  await pc.context.close();
+}
+
+{
+  setCloud(null);
+  const pc = await computer({ store: { 'fake-user': { uid: 'u1' } } });
+  const [a, b] = [await pc.tab(), await pc.tab()];
+  await a.evaluate(() => { settings.greetingName = 'Ann'; saveSettings(); });
+  await until(() => cloud?.settings?.greetingName === 'Ann');
+  await add(b, 'FromB');
+  check('sync: a second tab doesn\'t push its older settings', await until(() => cloudNames().includes('FromB')) &&
+    cloud.settings.greetingName === 'Ann' && pc.asked.length === 0, JSON.stringify([cloudNames(), cloud?.settings?.greetingName, pc.asked]));
+  await pc.context.close();
+}
+
+// ---- Folders don't sync, so no bookmark may hide behind one ----
+{
+  const pc = await computer({ pro: true, store: {
+    'dashboard-shortcut-folders': [{ id: 7, name: 'Here', collapsed: false }],
+    'dashboard-shortcuts': [mark(1, 'Loose'), mark(2, 'Filed', { folder: 7 }), mark(3, 'Orphan', { folder: 99 })],
+  } });
+  const page = await pc.tab();
+  check('folders: a bookmark in a folder this computer lacks still shows', await shown(page) === 'Loose,Orphan,Filed', await shown(page));
+  await page.evaluate(() => openEditShortcut(3));
+  await page.fill('#shortcut-name', 'Renamed');
+  await page.click('#shortcut-form button[type=submit]');
+  check('folders: editing that bookmark keeps its folder', await page.evaluate(() => shortcuts[2].name === 'Renamed' && shortcuts[2].folder === 99));
+  await page.evaluate(() => openEditShortcut(2));
+  await page.selectOption('#shortcut-folder', '');
+  await page.click('#shortcut-form button[type=submit]');
+  check('folders: "No folder" still takes a bookmark out', await page.evaluate(() => shortcuts[1].folder === null));
+  await pc.context.close();
+}
+
+// ---- Two tabs ----
+{
+  const pc = await computer({ store: { 'dashboard-shortcuts': [mark(1, 'One')] } });
+  const [a, b] = [await pc.tab(), await pc.tab()];
+  await add(a, 'FromA');
+  await until(async () => (await shown(b)).includes('FromA'));
+  await add(b, 'FromB');
+  check('tabs: both tabs\' bookmarks survive', await names(a) === 'One,FromA,FromB', await names(a));
+  await a.evaluate(() => { settings.greetingName = 'Ann'; saveSettings(); });
+  await b.evaluate(() => { settings.dateFormat = 'iso'; saveSettings(); });
+  const saved = await a.evaluate(() => JSON.parse(localStorage.getItem('dashboard-settings')));
+  check('tabs: both tabs\' settings survive', saved.greetingName === 'Ann' && saved.dateFormat === 'iso');
+  await pc.context.close();
+}
+
+// ---- Names, imports, Discard ----
+{
+  const odd = `'"><img src=x onerror="window.ran=1">\\`;
+  const pc = await computer({ store: { 'dashboard-shortcuts': [mark(1, 'A', { name: odd, url: 'https://odd.example.test/' }), { id: 2, url: 'https://nameless.example.test/x' }] } });
+  const page = await pc.tab();
+  await page.waitForTimeout(300);
+  check('names: quotes and tags show as typed', (await shown(page)).startsWith(odd) && !(await page.evaluate(() => window.ran)), await shown(page));
+  check('names: a bookmark with no name shows its site', (await shown(page)).endsWith('nameless.example.test'));
+  check('names: a missing icon shows the first letter', await until(async () => (await page.$eval('.shortcut[data-id="2"] .shortcut-icon', (e) => e.textContent.trim())) === 'N'));
+
+  const dir = mkdtempSync(join(tmpdir(), 'mykk-'));
+  const file = (name, data) => { const f = join(dir, name); writeFileSync(f, JSON.stringify(data)); return f; };
+  const before = await page.evaluate(() => localStorage.getItem('dashboard-shortcuts'));
+  await page.setInputFiles('#import-file', file('other.json', { hello: 'world' }));
+  await until(() => pc.asked.length === 1);
+  check('import: the wrong file says so and changes nothing', /Invalid file format/.test(pc.asked[0]) &&
+    await page.evaluate(() => localStorage.getItem('dashboard-shortcuts')) === before, pc.asked[0]);
+  const reloaded = page.waitForEvent('load');
+  await page.setInputFiles('#import-file', file('good.json', { shortcuts: [{ url: 'https://a.example.test/' }, { url: 'https://b.example.test/' }, mark(5, 'Five'), mark(5, 'Again')] }));
+  await reloaded; await ready(page);
+  check('import: every bookmark shows and has its own number', await shown(page) === 'a.example.test,b.example.test,Five,Again' &&
+    await page.evaluate(() => new Set(shortcuts.map((s) => s.id)).size === 4), await shown(page));
+  rmSync(dir, { recursive: true });
+
+  pc.answer = false;
+  const theme = () => page.evaluate(() => document.body.classList.contains('theme-light'));
+  await page.evaluate(() => { document.getElementById('settings-btn').click(); document.querySelector('.bg-type-btn[data-theme="light"]').click(); });
+  const live = await theme();
+  await press(page, 'settings-back');
+  check('settings: Discard brings the old theme back at once', live && !(await theme()));
+  await pc.context.close();
+}
+
+// ---- A timed reload waits for an open drawing ----
+{
+  const pc = await computer();
+  const page = await pc.context.newPage();
+  await page.clock.install({ time: new Date('2026-12-27T23:59:00') });
+  await page.goto(`${HOSTED}/`);
+  await page.clock.runFor(3000);
+  await page.evaluate(() => { document.getElementById('paint-btn').click(); window.stillHere = true; });
+  await page.clock.runFor(120000);
+  const kept = await page.evaluate(() => window.stillHere === true);
+  const reloaded = page.waitForEvent('load', { timeout: 5000 }).then(() => true, () => false);
+  await page.evaluate(() => document.getElementById('close-paint').click()).catch(() => {});
+  check('midnight: an open drawing survives, and the page reloads when Paint closes', kept && await reloaded);
+  await page.clock.runFor(3000);
+  await page.evaluate(() => { window.stillHere = true; });
+  const again = page.waitForEvent('load', { timeout: 5000 }).then(() => true, () => false);
+  await page.clock.runFor(24 * 3600 * 1000).catch(() => {});
+  check('midnight: with no drawing open the page still reloads', await again);
+  await pc.context.close();
+}
+
+// ---- Layout: the whole month, and every bookmark ----
+// August 2026 has six weeks, the most a month can need.
+for (const width of [901, 1280, 1440, 1920]) {
+  const many = Array.from({ length: 30 }, (_, i) => mark(i + 1, `Site${i + 1}`));
+  const pc = await computer({ width, now: '2026-08-31T12:00:00', store: { 'dashboard-shortcuts': many } });
+  const page = await pc.tab();
+  const cal = await page.evaluate(() => {
+    const card = document.getElementById('mini-calendar-widget').getBoundingClientRect();
+    const days = [...document.querySelectorAll('.mini-calendar-day')].map((d) => d.getBoundingClientRect());
+    const today = document.querySelector('.mini-calendar-day.today').getBoundingClientRect();
+    return { weeks: days.length / 7, over: Math.max(...days.map((d) => d.bottom)) - card.bottom, round: Math.abs(today.width - today.height), size: today.width };
+  });
+  check(`calendar @${width}px: all six weeks fit in the card, and today is round`,
+    cal.weeks === 6 && cal.over <= 0 && cal.round < 1 && cal.size >= 18, JSON.stringify(cal));
+  const more = () => page.isVisible('#shortcuts-more');
+  const last = page.locator('.shortcut[data-id="30"]');
+  const start = await more();
+  for (let i = 0; i < 12 && await more(); i++) { await page.click('#shortcuts-more'); await page.waitForTimeout(400); }
+  const box = await last.boundingBox();
+  const card = await page.locator('#shortcuts-widget').boundingBox();
+  check(`bookmarks @${width}px: the arrow shows there are more and leads to the last one`,
+    start && !(await more()) && box.y + box.height <= card.y + card.height, JSON.stringify({ start, box, card }));
+  await pc.context.close();
+}
+{
+  const pc = await computer({ store: { 'dashboard-shortcuts': [mark(1, 'One')] } });
+  const page = await pc.tab();
+  check('bookmarks: no arrow when they all fit', !(await page.isVisible('#shortcuts-more')));
+  await pc.context.close();
+  const phone = await computer({ width: 390, store: { 'dashboard-shortcuts': Array.from({ length: 30 }, (_, i) => mark(i + 1, `S${i}`)) } });
+  const small = await phone.tab();
+  check('bookmarks: a phone shows them all with no arrow', !(await small.isVisible('#shortcuts-more')) &&
+    await small.$eval('#shortcuts-grid', (g) => g.scrollHeight <= g.clientHeight));
+  await phone.context.close();
+}
+
+// ---- When Pro lapses, the page says why the widgets are gone ----
+{
+  const notice = (page) => page.isVisible('#pro-notice');
+  const free = await computer({ pro: false });
+  check('Pro notice: never shown to someone who never had Pro', !(await notice(await free.tab())));
+  await free.context.close();
+  const pc = await computer({ pro: true });
+  const page = await pc.tab();
+  check('Pro notice: not shown while Pro is active', !(await notice(page)));
+  await page.evaluate(() => { window.setPro(false); updateIntegrationsVisibility(); });
+  check('Pro notice: shown when Pro stops', await notice(page));
+  await page.click('#pro-notice-close');
+  await page.evaluate(() => updateIntegrationsVisibility());
+  check('Pro notice: stays closed once dismissed', !(await notice(page)));
+  await pc.context.close();
+}
+
+await browser.close();
+check('no uncaught page errors', errors.length === 0, errors[0]);
+let failed = 0;
+for (const [name, ok, detail] of results) {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${!ok && detail ? `  (${String(detail).slice(0, 300)})` : ''}`);
+  if (!ok) failed++;
+}
+console.log(`\n${results.length - failed}/${results.length} checks passed`);
+process.exit(failed ? 1 : 0);

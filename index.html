@@ -1350,6 +1350,64 @@
             background: transparent;
         }
 
+        /* The card has a fixed height above 900px: scroll the rest, and say that there is more */
+        @media (min-width: 901px) {
+            .shortcuts-grid {
+                align-self: stretch;
+                overflow-y: auto;
+                scrollbar-width: thin;
+                scrollbar-color: rgba(128, 128, 128, 0.6) transparent;
+            }
+        }
+        .shortcuts-more {
+            position: absolute;
+            bottom: 6px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 32px;
+            height: 24px;
+            background: #667eea;
+            border: none;
+            border-radius: 12px;
+            color: white;
+            cursor: pointer;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 5;
+        }
+        .shortcuts-section.has-more .shortcuts-more {
+            display: flex;
+        }
+        .shortcuts-section.has-more .shortcuts-grid {
+            mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+        }
+
+        /* Lapsed Pro notice */
+        .pro-notice {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            margin: 20px 20px 0;
+            padding: 12px 16px;
+            font-size: 0.9rem;
+        }
+        .pro-notice p {
+            flex: 1;
+        }
+        .pro-notice a {
+            text-decoration: none;
+            white-space: nowrap;
+        }
+        .pro-notice-close {
+            background: none;
+            border: none;
+            color: var(--text-primary);
+            cursor: pointer;
+            font-size: 1.25rem;
+            padding: 4px 8px;
+        }
+
         /* Add shortcut FAB (bottom-right of shortcuts widget) */
         .add-shortcut-fab {
             position: absolute;
@@ -1872,6 +1930,27 @@
             background: rgba(102, 126, 234, 0.5);
             font-weight: 600;
             border-radius: 50%;
+        }
+
+        /* The card has a fixed height above 900px, so size each day to fit every week in it */
+        @media (min-width: 901px) {
+            .mini-calendar {
+                flex: 1;
+                min-height: 0;
+                display: flex;
+                flex-direction: column;
+                overflow-y: auto;
+            }
+            .mini-calendar-grid {
+                flex: 1;
+                min-height: calc(24px + var(--weeks, 6) * 18px);
+                container-type: size;
+                grid-template-rows: 22px repeat(var(--weeks, 6), 1fr);
+            }
+            .mini-calendar-day {
+                place-self: center;
+                width: min(100cqw / 7 - 2px, (100cqh - 22px) / var(--weeks, 6) - 2px);
+            }
         }
 
         /* (calendar-container removed — using iframe-widget styles) */
@@ -4122,7 +4201,7 @@
             {
                 "@type": "Offer",
                 "name": "Pro",
-                "price": "12",
+                "price": "3",
                 "priceCurrency": "USD",
                 "billingIncrement": "P1Y"
             }
@@ -4195,10 +4274,10 @@
             <li>Export and import settings as JSON</li>
             <li>Works 100% offline with localStorage</li>
             <li>Drag-and-drop widget layout on a 12-column CSS grid</li>
-            <li>Bookmark folders with collapsible groups</li>
         </ul>
         <h2>Pro Features</h2>
         <ul>
+            <li>Bookmark folders with collapsible groups</li>
             <li>Live weather and interactive radar map with Rain, Clouds, Temperature, and Wind layers</li>
             <li>Stock quotes via Yahoo Finance with optional Marketstack API</li>
             <li>RSS feed reader</li>
@@ -4248,6 +4327,13 @@
 
     <!-- Screen reader live region for status announcements -->
     <div id="sr-announce" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+    <!-- Shown when Pro stops being active in a browser that had it -->
+    <div class="pro-notice glass-card hidden" id="pro-notice" role="status">
+        <p>MyKK Pro isn't active in this browser, so your Pro widgets are hidden. Your settings are unchanged.</p>
+        <a class="weather-setup-btn" href="https://account.tgwab.us/dashboard" target="_blank" rel="noopener">Check subscription</a>
+        <button class="pro-notice-close" id="pro-notice-close" aria-label="Dismiss">×</button>
+    </div>
 
     <main class="dashboard" id="main-dashboard" role="main" style="visibility:hidden;">
         <!-- Dashboard Page Tabs -->
@@ -4382,6 +4468,9 @@
                 <div class="shortcuts-grid" id="shortcuts-grid">
                     <!-- Shortcuts populated by JS -->
                 </div>
+                <button class="shortcuts-more" id="shortcuts-more" aria-label="Show more bookmarks">
+                    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 9l6 6 6-6"></path></svg>
+                </button>
             </div>
         </div>
 
@@ -4579,7 +4668,7 @@
                                 <svg viewBox="0 0 24 24" width="18" height="18"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 01-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>
                                 Sign in with Google
                             </button>
-                            <p class="settings-help" style="margin-top: 12px;">Signing in is optional. The dashboard works great without it. The benefit of signing in is that your settings automatically follow you across all devices logged into your account. You can also use Export and Import in the Data section below to manually transfer settings between devices.</p>
+                            <p class="settings-help" style="margin-top: 12px;">Signing in is optional. The dashboard works great without it. While you're signed in, changes you make here are saved to your cloud copy. To get them on another computer, sign in there and press Pull from Cloud. Notes, tasks, folders, and the layouts of your other pages don't sync. You can also use Export and Import in the Data section below to manually transfer settings between devices.</p>
                         </div>
                         <div class="cloud-sync-signed-in hidden" id="cloud-signed-in">
                             <div class="cloud-user-info">
@@ -5748,11 +5837,37 @@
                     settings.firebaseConfig = { ...defaultSettings.firebaseConfig };
                 }
             }
+            settingsLastStored = JSON.parse(JSON.stringify(settings));
             applySettings();
         }
 
+        // The settings as this tab last read or wrote them. Null means the next
+        // save writes exactly what this tab holds (import, reset).
+        let settingsLastStored = null;
+
+        // Another tab may have saved since then. Keep what it changed, unless this
+        // tab changed the same thing. Layout and widget choices belong to the open
+        // dashboard page, so they carry over only between tabs on the same page.
+        function keepOtherTabsSettings() {
+            const saved = localStorage.getItem('dashboard-settings');
+            if (!saved || !settingsLastStored) return;
+            const stored = JSON.parse(saved);
+            const samePage = stored.activePage === settings.activePage;
+            for (const key of Object.keys(stored)) {
+                if (!samePage && /^(show.*|widgetSizes|iframeWidgets|rssFeeds|icsFeeds|activePage)$/.test(key)) continue;
+                if (JSON.stringify(settings[key]) === JSON.stringify(settingsLastStored[key])) settings[key] = stored[key];
+            }
+        }
+
+        function storeSettings() {
+            const json = JSON.stringify(settings);
+            localStorage.setItem('dashboard-settings', json);
+            settingsLastStored = JSON.parse(json);
+        }
+
         function saveSettings() {
-            localStorage.setItem('dashboard-settings', JSON.stringify(settings));
+            keepOtherTabsSettings();
+            storeSettings();
             // Auto-push to cloud if signed in (debounced)
             if (cloudSyncState.user) {
                 clearTimeout(cloudSyncState.debounceTimer);
@@ -5767,8 +5882,89 @@
             db: null,
             user: null,
             debounceTimer: null,
+            pushFailed: false,
             initialized: false
         };
+
+        // ---- Nothing is replaced unless the person chose it ----
+        //
+        // The cloud holds one copy, and pushing or pulling replaces a whole copy.
+        // So this browser remembers a fingerprint of the copy it last pushed or
+        // pulled. A cloud copy with another fingerprint holds something this
+        // computer never had, and a local copy with another fingerprint holds
+        // something the cloud never had. Either one gets a question first.
+        const CLOUD_RECORD_KEY = 'dashboard-cloud-sync';
+        const CLOUD_FIELDS = ['settings', 'shortcuts', 'widgetPositions', 'lastModified', 'version'];
+        const CLOUD_PAUSED_TEXT = 'Paused. This computer and your cloud copy are different. Choose Push or Pull.';
+        const CLOUD_USE_CLOUD_TEXT = 'Your cloud copy is different from what\'s on this computer. Use the cloud copy here?\n\n' +
+            'OK replaces the bookmarks, settings, and layout on this computer.\n' +
+            'Cancel changes nothing and pauses sync until you choose Push or Pull in Settings.';
+        const CLOUD_REPLACE_TEXT = 'Your cloud copy has something this computer doesn\'t. Replace the cloud copy with what\'s on this computer?';
+
+        function cloudRecord() {
+            const none = { uid: cloudSyncState.user.uid, base: undefined, paused: false };
+            try {
+                const saved = JSON.parse(localStorage.getItem(CLOUD_RECORD_KEY));
+                return saved && saved.uid === none.uid ? saved : none;
+            } catch (e) { return none; }
+        }
+
+        function saveCloudRecord(base, paused = false) {
+            localStorage.setItem(CLOUD_RECORD_KEY, JSON.stringify({ uid: cloudSyncState.user.uid, base, paused }));
+        }
+
+        function localCloudCopy() {
+            // From storage, since another tab may have saved after this one last did.
+            const stored = (key, held) => JSON.parse(localStorage.getItem(key)) || held;
+            return {
+                settings: stored('dashboard-settings', settings),
+                shortcuts: stored('dashboard-shortcuts', shortcuts),
+                widgetPositions: JSON.parse(localStorage.getItem('dashboard-widget-grid-v2') || '{}')
+            };
+        }
+
+        // Left out of the comparison: which page is open, this browser's Firebase
+        // config (a pull keeps it), and anything still at its default, so that a
+        // new setting in a later version doesn't look like a change.
+        function cloudFingerprint(copy) {
+            const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+            const changed = (values, defaults) => Object.fromEntries(
+                Object.entries(values || {}).filter(([key, value]) => !same(value, defaults[key])));
+            const { activePage, firebaseConfig, widgetSizes, ...rest } = copy.settings || {};
+            // Firestore returns map keys in its own order.
+            const sorted = (v) => Array.isArray(v) ? v.map(sorted)
+                : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v;
+            const defaults = sorted(defaultSettings);
+            const text = JSON.stringify(sorted({
+                settings: changed(sorted(rest), defaults),
+                widgetSizes: changed(sorted(widgetSizes), defaults.widgetSizes),
+                shortcuts: copy.shortcuts || [],
+                widgetPositions: copy.widgetPositions || {}
+            }));
+            // cyrb53: this tells two copies apart; it isn't for security.
+            let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+            for (let i = 0; i < text.length; i++) {
+                const ch = text.charCodeAt(i);
+                h1 = Math.imul(h1 ^ ch, 2654435761);
+                h2 = Math.imul(h2 ^ ch, 1597334677);
+            }
+            h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+            h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+            return text.length + '-' + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+        }
+
+        // Nobody has changed anything in this browser, so a pull has nothing to replace.
+        function nothingSavedHere() {
+            return ['dashboard-settings', 'dashboard-shortcuts', 'dashboard-widget-grid-v2']
+                .every(key => localStorage.getItem(key) === null);
+        }
+
+        // One push or pull at a time, in the order asked for.
+        let cloudQueue = Promise.resolve();
+        function cloudTask(task) {
+            cloudQueue = cloudQueue.then(task);
+            return cloudQueue;
+        }
 
         function initFirebase() {
             if (typeof firebase === 'undefined') return false;
@@ -5812,6 +6008,7 @@
         function handleAuthStateChange(user) {
             cloudSyncState.user = user;
             updateCloudSyncUI(user ? 'signed-in' : 'signed-out');
+            if (user && cloudRecord().paused) updateCloudSyncUI('error', CLOUD_PAUSED_TEXT);
 
             if (user) {
                 // Update settings panel
@@ -5861,7 +6058,10 @@
             }
             try {
                 const provider = new firebase.auth.GoogleAuthProvider();
-                await cloudSyncState.auth.signInWithPopup(provider);
+                const result = await cloudSyncState.auth.signInWithPopup(provider);
+                cloudSyncState.user = result.user;
+                // Pull before anything here can be pushed.
+                await cloudTask(() => pullFromCloud({ signingIn: true }));
             } catch (err) {
                 if (err.code === 'auth/popup-closed-by-user') return;
                 console.error('Sign-in error:', err);
@@ -5878,52 +6078,108 @@
             }
         }
 
-        async function syncToCloud() {
+        // `chosen` is true when the person pressed Push. A save pushes without it.
+        function syncToCloud(chosen = false) {
+            return cloudTask(() => pushToCloud(chosen));
+        }
+
+        function syncFromCloud() {
+            return cloudTask(() => pullFromCloud({ signingIn: false }));
+        }
+
+        async function pushToCloud(chosen) {
             if (!cloudSyncState.db || !cloudSyncState.user) return;
+            const record = cloudRecord();
+            if (record.paused && !chosen) return;
+            const uid = cloudSyncState.user.uid;
+            const docRef = cloudSyncState.db.collection('users').doc(uid);
+            // A copy, so an edit made while this waits can't slip in unrecorded.
+            const mine = JSON.parse(JSON.stringify(localCloudCopy()));
+            const minePrint = cloudFingerprint(mine);
+            let mayReplace = record.base;
             try {
                 updateCloudSyncUI('syncing');
-                const data = {
-                    settings: settings,
-                    shortcuts: shortcuts,
-                    widgetPositions: JSON.parse(localStorage.getItem('dashboard-widget-grid-v2') || '{}'),
-                    lastModified: firebase.firestore.FieldValue.serverTimestamp(),
-                    version: '5.1'
-                };
-                await cloudSyncState.db
-                    .collection('users')
-                    .doc(cloudSyncState.user.uid)
-                    .set(data, { merge: true });
+                for (;;) {
+                    // In a transaction, so that another computer's push can't land
+                    // between the look and the write.
+                    const unseen = await cloudSyncState.db.runTransaction(async (tx) => {
+                        const snap = await tx.get(docRef);
+                        if (snap.exists) {
+                            const theirs = cloudFingerprint(snap.data());
+                            if (theirs !== minePrint && theirs !== mayReplace) return theirs;
+                        }
+                        // mergeFields replaces each field whole, so a removed widget
+                        // doesn't live on in the cloud.
+                        tx.set(docRef, {
+                            ...mine,
+                            lastModified: firebase.firestore.FieldValue.serverTimestamp(),
+                            version: '5.1'
+                        }, { mergeFields: CLOUD_FIELDS });
+                        return null;
+                    });
+                    if (!cloudSyncState.user || cloudSyncState.user.uid !== uid) return;
+                    if (unseen === null) break;
+                    if (!chosen) return await pullFromCloud({ signingIn: true });
+                    if (!confirm(CLOUD_REPLACE_TEXT)) {
+                        saveCloudRecord(record.base, true);
+                        updateCloudSyncUI('error', CLOUD_PAUSED_TEXT);
+                        return;
+                    }
+                    mayReplace = unseen;
+                }
+                cloudSyncState.pushFailed = false;
+                saveCloudRecord(minePrint);
                 updateCloudSyncUI('synced', 'Synced just now');
             } catch (err) {
                 console.error('Cloud push error:', err);
+                cloudSyncState.pushFailed = true;
                 updateCloudSyncUI('error', 'Push failed');
             }
         }
 
-        async function syncFromCloud() {
+        // A transaction needs a connection, so a push that failed offline waits here.
+        window.addEventListener('online', () => {
+            if (cloudSyncState.user && cloudSyncState.pushFailed) syncToCloud();
+        });
+
+        // Pressing Pull is a choice, so it asks only when this computer has something
+        // the cloud never had. Signing in is not, so it asks unless nothing differs.
+        async function pullFromCloud({ signingIn }) {
             if (!cloudSyncState.db || !cloudSyncState.user) return;
+            const uid = cloudSyncState.user.uid;
             try {
                 updateCloudSyncUI('syncing', 'Pulling...');
-                const docRef = cloudSyncState.db
-                    .collection('users')
-                    .doc(cloudSyncState.user.uid);
+                const docRef = cloudSyncState.db.collection('users').doc(uid);
                 const snap = await docRef.get();
+                if (!cloudSyncState.user || cloudSyncState.user.uid !== uid) return;
 
                 if (snap.exists) {
                     const data = snap.data();
+                    const theirs = cloudFingerprint(data);
+                    const mine = cloudFingerprint(localCloudCopy());
+                    const losesNothing = theirs === mine || nothingSavedHere() ||
+                        (!signingIn && mine === cloudRecord().base);
+                    if (!losesNothing && !confirm(CLOUD_USE_CLOUD_TEXT)) {
+                        saveCloudRecord(cloudRecord().base, true);
+                        updateCloudSyncUI('error', CLOUD_PAUSED_TEXT);
+                        return;
+                    }
                     if (data.settings) {
                         // Merge cloud settings with defaults (cloud wins)
+                        const localConfig = settings.firebaseConfig;
                         settings = { ...defaultSettings, ...data.settings };
                         settings.widgetSizes = { ...defaultSettings.widgetSizes, ...(data.settings.widgetSizes || {}) };
                         if (!Array.isArray(settings.iframeWidgets)) {
                             settings.iframeWidgets = [...defaultSettings.iframeWidgets];
                         }
                         // Preserve local Firebase config (don't overwrite with cloud copy)
-                        const localConfig = JSON.parse(localStorage.getItem('dashboard-settings') || '{}').firebaseConfig;
                         if (localConfig && localConfig.apiKey) {
                             settings.firebaseConfig = localConfig;
                         }
-                        localStorage.setItem('dashboard-settings', JSON.stringify(settings));
+                        storeSettings();
+                        // Settings is usually open here. Without this, Discard would
+                        // bring back what the pull just replaced.
+                        if (settingsSnapshot) settingsSnapshot = JSON.stringify(settings);
                     }
                     if (data.shortcuts) {
                         shortcuts = data.shortcuts;
@@ -5932,14 +6188,13 @@
                     if (data.widgetPositions) {
                         applyWidgetPositions(data.widgetPositions);
                         localStorage.setItem('dashboard-widget-grid-v2', JSON.stringify(data.widgetPositions));
-                    } else if (data.sectionOrder) {
-                        // Legacy: old cloud data used section order
-                        requestAnimationFrame(() => freezeWidgetPositions());
                     }
+                    saveCloudRecord(theirs);
                     applySettings();
                     updateSettingsUI();
                     updateCloudSyncUI('synced', 'Pulled from cloud');
                 } else {
+                    saveCloudRecord(null);
                     updateCloudSyncUI('synced', 'No cloud data yet');
                 }
             } catch (err) {
@@ -6046,6 +6301,25 @@
                 ).join('');
         }
 
+        // Each tab holds its own copy and saves all of it, so take in what another
+        // tab saved before this one saves again. A page restored by the Back button
+        // missed those events.
+        window.addEventListener('storage', (e) => {
+            if (e.key === 'dashboard-shortcuts') loadShortcuts();
+            if (e.key === 'dashboard-shortcut-folders') reloadShortcutFolders();
+        });
+        window.addEventListener('pageshow', (e) => {
+            if (!e.persisted) return;
+            loadShortcuts();
+            reloadShortcutFolders();
+        });
+
+        function reloadShortcutFolders() {
+            loadShortcutFolders();
+            renderShortcuts();
+            renderFolderManagement();
+        }
+
         // ============ Export/Import ============
         function exportSettings() {
             // Collect page data
@@ -6083,12 +6357,21 @@
             reader.onload = (e) => {
                 try {
                     const data = JSON.parse(e.target.result);
+                    if (!data || !(data.settings || Array.isArray(data.shortcuts))) throw new Error('Not a MyKK file');
                     if (data.settings) {
                         settings = { ...defaultSettings, ...data.settings };
+                        settingsLastStored = null;
                         saveSettings();
                     }
                     if (data.shortcuts && Array.isArray(data.shortcuts)) {
-                        shortcuts = data.shortcuts;
+                        // Edit and delete find a bookmark by its number, so each needs its own.
+                        const used = new Set();
+                        let nextId = Math.max(0, ...data.shortcuts.map(s => Number(s && s.id) || 0)) + 1;
+                        shortcuts = data.shortcuts.filter(s => s && typeof s === 'object').map(s => {
+                            const id = Number.isSafeInteger(s.id) && !used.has(s.id) ? s.id : nextId++;
+                            used.add(id);
+                            return { ...s, id };
+                        });
                         saveShortcuts();
                     }
                     if (data.shortcutFolders && Array.isArray(data.shortcutFolders)) {
@@ -6134,6 +6417,7 @@
             freeDefaults.pages = [{ id: 'default', name: 'Home' }];
             freeDefaults.activePage = 'default';
             settings = freeDefaults;
+            settingsLastStored = null;
             saveSettings();
             localStorage.removeItem('dashboard-widget-grid-v2');
             (settings.pages || []).forEach(p => localStorage.removeItem('dashboard-page-' + p.id));
@@ -6268,6 +6552,7 @@
                 html += `<div class="mini-calendar-day other-month">${day}</div>`;
             }
 
+            grid.style.setProperty('--weeks', totalCells / 7);
             grid.innerHTML = html;
         }
 
@@ -6959,9 +7244,31 @@
             }
         }
 
+        // An imported bookmark may have no name. Show its site instead.
+        function shortcutName(shortcut) {
+            if (shortcut.name) return String(shortcut.name);
+            try { return new URL(shortcut.url).hostname || String(shortcut.url); } catch { return String(shortcut.url || '?'); }
+        }
+
+        function escapeAttr(str) {
+            return escapeHtml(String(str)).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        // The icon didn't load: try the fallback once, then show the first letter.
+        function shortcutIconFailed(img) {
+            const fallback = img.dataset.fallback;
+            if (fallback) {
+                delete img.dataset.fallback;
+                img.src = fallback;
+            } else {
+                img.parentElement.textContent = img.dataset.initial;
+            }
+        }
+
         function renderShortcutHtml(shortcut) {
             const iconData = getIconUrl(shortcut);
-            const initial = shortcut.name.charAt(0).toUpperCase();
+            const name = shortcutName(shortcut);
+            const initial = escapeAttr(name.charAt(0).toUpperCase());
             const faviconUrl = getFaviconUrl(shortcut.url);
             const target = shortcut.target || '_self';
             const bgColor = shortcut.bgColor || '';
@@ -6970,36 +7277,42 @@
             let iconHtml;
             if (iconData) {
                 const fallbackUrl = iconData.fallback || faviconUrl;
-                iconHtml = `<img src="${iconData.url}" onerror="this.onerror=null; if('${fallbackUrl}'){this.src='${fallbackUrl}';}else{this.style.display='none'; this.parentElement.textContent='${initial}';}">`;
+                iconHtml = `<img src="${escapeAttr(iconData.url)}" data-fallback="${escapeAttr(fallbackUrl || '')}" data-initial="${initial}" onerror="shortcutIconFailed(this)">`;
             } else if (faviconUrl) {
-                iconHtml = `<img src="${faviconUrl}" onerror="this.style.display='none'; this.parentElement.textContent='${initial}';">`;
+                iconHtml = `<img src="${escapeAttr(faviconUrl)}" data-initial="${initial}" onerror="shortcutIconFailed(this)">`;
             } else {
                 iconHtml = initial;
             }
 
             let customStyle = '';
             if (bgColor) {
-                customStyle = `style="background: ${bgColor};"`;
+                customStyle = `style="background: ${escapeAttr(bgColor)};"`;
             } else if (settings.favoritesStyle !== 'transparent') {
                 customStyle = `style="background: ${settings.shortcutIconColor || '#667eea'};"`;
             }
 
             return `
-                <a href="${shortcut.url}" target="${target}" class="shortcut" data-id="${shortcut.id}" title="${shortcut.name}" draggable="true">
-                    <button class="shortcut-edit" aria-label="Edit ${shortcut.name}" onclick="event.preventDefault(); event.stopPropagation(); openEditShortcut(${shortcut.id});">✎</button>
-                    <button class="shortcut-delete" aria-label="Delete ${shortcut.name}" onclick="event.preventDefault(); event.stopPropagation(); deleteShortcut(${shortcut.id});">×</button>
+                <a href="${escapeAttr(shortcut.url || '')}" target="${escapeAttr(target)}" class="shortcut" data-id="${shortcut.id}" title="${escapeAttr(name)}" draggable="true">
+                    <button class="shortcut-edit" aria-label="Edit ${escapeAttr(name)}" onclick="event.preventDefault(); event.stopPropagation(); openEditShortcut(${shortcut.id});">✎</button>
+                    <button class="shortcut-delete" aria-label="Delete ${escapeAttr(name)}" onclick="event.preventDefault(); event.stopPropagation(); deleteShortcut(${shortcut.id});">×</button>
                     <div class="shortcut-icon ${styleClass}" ${customStyle}>
                         ${iconHtml}
                     </div>
-                    <span class="shortcut-name">${shortcut.name}</span>
+                    <span class="shortcut-name">${escapeHtml(name)}</span>
                 </a>
             `;
+        }
+
+        function isKnownFolder(id) {
+            return shortcutFolders.some(f => f.id === id);
         }
 
         function renderShortcuts() {
             const container = document.getElementById('shortcuts-grid');
             const hasFolders = isExtensionSubscriptionActive() && shortcutFolders.length > 0;
-            const ungrouped = hasFolders ? shortcuts.filter(s => !s.folder) : shortcuts;
+            // Folders don't sync, so a pulled bookmark can name one this computer
+            // doesn't have. Show it with the ungrouped ones instead of nowhere.
+            const ungrouped = hasFolders ? shortcuts.filter(s => !isKnownFolder(s.folder)) : shortcuts;
             const html = [];
 
             // Render ungrouped shortcuts
@@ -7031,7 +7344,24 @@
             initShortcutDragDrop();
         }
 
+        function updateShortcutsMore() {
+            const grid = document.getElementById('shortcuts-grid');
+            const below = grid.scrollHeight - grid.clientHeight - grid.scrollTop;
+            document.getElementById('shortcuts-widget').classList.toggle('has-more', below > 8);
+        }
+
+        function initShortcutsMore() {
+            const grid = document.getElementById('shortcuts-grid');
+            grid.addEventListener('scroll', updateShortcutsMore, { passive: true });
+            // Fires when the card or the window changes size, and on first layout.
+            new ResizeObserver(updateShortcutsMore).observe(grid);
+            document.getElementById('shortcuts-more').addEventListener('click', () => {
+                grid.scrollBy({ top: grid.clientHeight * 0.8, behavior: 'smooth' });
+            });
+        }
+
         function initShortcutDragDrop() {
+            updateShortcutsMore();
             const shortcuts_els = document.querySelectorAll('.shortcut');
             shortcuts_els.forEach(shortcut => {
                 shortcut.addEventListener('dragstart', handleDragStart);
@@ -7790,6 +8120,7 @@
 
         function updateIntegrationsVisibility() {
             const active = isExtensionSubscriptionActive();
+            updateProNotice(active);
             const tocIntegrations = document.getElementById('toc-integrations');
             const tocIframe = document.getElementById('toc-iframe');
             const tocRss = document.getElementById('toc-rss');
@@ -7821,6 +8152,23 @@
             // Page tabs
             const pageTabs = document.getElementById('page-tabs');
             if (pageTabs) pageTabs.classList.toggle('hidden', !active || !settings.pages || settings.pages.length <= 1);
+        }
+
+        // The widgets a lapse hides can't explain themselves, so the page does. It
+        // waits for the extension's answer, and stays quiet for someone who never had Pro.
+        const PRO_SEEN_KEY = 'mykk-pro-seen';
+        const PRO_NOTICE_DISMISSED_KEY = 'mykk-pro-notice-dismissed';
+
+        function updateProNotice(active) {
+            if (active) {
+                localStorage.setItem(PRO_SEEN_KEY, '1');
+                localStorage.removeItem(PRO_NOTICE_DISMISSED_KEY);
+            }
+            const hadPro = localStorage.getItem(PRO_SEEN_KEY) === '1' || shortcutFolders.length > 0 ||
+                [settings.rssFeeds, settings.icsFeeds, settings.iframeWidgets].some(list => list && list.length > 0) ||
+                (settings.pages || []).length > 1;
+            document.getElementById('pro-notice').classList.toggle('hidden',
+                active || !window.mykkExtension || !hadPro || localStorage.getItem(PRO_NOTICE_DISMISSED_KEY) === '1');
         }
 
         // ============ Extension data proxy ============
@@ -10318,6 +10666,7 @@
 
         function closeOverlay(el) {
             el.classList.remove('active');
+            if (el.id === 'paint-lightbox' && reloadWhenPaintCloses) window.location.reload();
             releaseFocusTrap(el);
             if (previousFocusElement) {
                 previousFocusElement.focus();
@@ -10534,6 +10883,7 @@
                     } else {
                         // Discard: restore from snapshot
                         Object.assign(settings, JSON.parse(settingsSnapshot));
+                        applySettings(); // the theme, contrast, and custom CSS were shown live
                     }
                 }
                 settingsSnapshot = null;
@@ -10883,8 +11233,8 @@
             // Cloud Sync buttons
             document.getElementById('cloud-signin-btn').addEventListener('click', signInWithGoogle);
             document.getElementById('cloud-signout-btn').addEventListener('click', signOutUser);
-            document.getElementById('cloud-push-btn').addEventListener('click', syncToCloud);
-            document.getElementById('cloud-pull-btn').addEventListener('click', syncFromCloud);
+            document.getElementById('cloud-push-btn').addEventListener('click', () => syncToCloud(true));
+            document.getElementById('cloud-pull-btn').addEventListener('click', () => syncFromCloud());
             // Date format buttons
             document.querySelectorAll('.bg-type-btn[data-dateformat]').forEach(btn => {
                 btn.addEventListener('click', () => {
@@ -11029,7 +11379,9 @@
                 if (editingShortcutId) {
                     const idx = shortcuts.findIndex(s => s.id === editingShortcutId);
                     if (idx !== -1) {
-                        shortcuts[idx] = { ...shortcuts[idx], name, url, iconUrl, bgColor, target, folder };
+                        // The form can't show a folder this computer doesn't have, so keep it.
+                        const kept = isKnownFolder(shortcuts[idx].folder) ? null : shortcuts[idx].folder;
+                        shortcuts[idx] = { ...shortcuts[idx], name, url, iconUrl, bgColor, target, folder: folder || kept || null };
                     }
                 } else {
                     addShortcut(name, url, iconUrl, bgColor, target, folder);
@@ -11194,6 +11546,11 @@
             document.addEventListener('fullscreenchange', updateFullscreenIcon);
             document.addEventListener('webkitfullscreenchange', updateFullscreenIcon);
 
+            document.getElementById('pro-notice-close').addEventListener('click', () => {
+                localStorage.setItem(PRO_NOTICE_DISMISSED_KEY, '1');
+                document.getElementById('pro-notice').classList.add('hidden');
+            });
+
             // Refresh button
             document.getElementById('refresh-btn').addEventListener('click', () => {
                 window.location.reload();
@@ -11232,6 +11589,14 @@
             }
         }
 
+        // A timed reload would erase an open drawing, so it waits for Paint to close.
+        let reloadWhenPaintCloses = false;
+
+        function reloadAfterDrawing() {
+            if (document.getElementById('paint-lightbox').classList.contains('active')) reloadWhenPaintCloses = true;
+            else window.location.reload();
+        }
+
         // ============ Auto-Refresh ============
         let autoRefreshTimer = null;
 
@@ -11239,7 +11604,7 @@
             stopAutoRefresh();
             if (settings.autoRefresh && settings.autoRefreshMinutes > 0) {
                 autoRefreshTimer = setTimeout(() => {
-                    window.location.reload();
+                    reloadAfterDrawing();
                 }, settings.autoRefreshMinutes * 60 * 1000);
             }
         }
@@ -11261,7 +11626,7 @@
             const now = new Date();
             // Next local midnight, plus a 5s cushion so the clock has ticked over.
             const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 5, 0);
-            midnightRefreshTimer = setTimeout(() => window.location.reload(), nextMidnight - now);
+            midnightRefreshTimer = setTimeout(reloadAfterDrawing, nextMidnight - now);
         }
 
         // ============ Initialize ============
@@ -11282,6 +11647,7 @@
             initSwipeGestures();
             initSectionDragDrop();
             initWidgetResize();
+            initShortcutsMore();
             renderMiniCalendar();
             startAutoRefresh();
             scheduleMidnightRefresh();

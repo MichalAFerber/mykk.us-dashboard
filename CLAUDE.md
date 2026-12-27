@@ -25,7 +25,7 @@ This copies `index.html` and `_headers` to `dist/`, optionally injecting Firebas
 ```bash
 npm ci
 npm run lint                # ESLint reaches sw.js and the tooling, not index.html's inline script
-bash build.sh && npm test   # headless-Chromium harness: serves dist/ under the real _headers CSP
+bash build.sh && npm test   # headless Chromium: the CSP harness, then test/behavior.mjs (sync, tabs, imports, layout)
 ```
 
 ## Architecture

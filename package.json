@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "lint": "eslint .",
-    "test": "node test/harness.mjs"
+    "test": "node test/harness.mjs && node test/behavior.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
