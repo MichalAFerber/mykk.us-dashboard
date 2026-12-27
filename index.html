@@ -6719,6 +6719,7 @@
 
             // Update new widgets
             updateGreeting();
+            if (settings.showQuotes) refreshQuotesCacheIfNeeded();
             showRandomQuote();
             renderFocusWidget();
 
@@ -11653,7 +11654,6 @@
             loadShortcutFolders();
             loadTodos();
             loadQuotesCache();
-            refreshQuotesCacheIfNeeded();
             applyWidgetSizes();
             loadWidgetPositions();
             updateDateTime();

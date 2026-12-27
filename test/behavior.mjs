@@ -580,6 +580,16 @@ const settled = (page) => page.waitForTimeout(500);
   }
 }
 
+{
+  const pc = await computer({ store: { 'dashboard-settings': { showQuotes: false } } });
+  const page = await pc.tab();
+  await settled(page);
+  check('hidden: with the quote off, no quotes are fetched', askedOf(pc, 'quoteslate.vercel.app') === 0);
+  await page.evaluate(() => { settings.showQuotes = true; applySettings(); });
+  check('hidden: and they are once it is turned on', await until(() => askedOf(pc, 'quoteslate.vercel.app') > 0));
+  await pc.context.close();
+}
+
 await browser.close();
 check('no uncaught page errors', errors.length === 0, errors[0]);
 let failed = 0;
