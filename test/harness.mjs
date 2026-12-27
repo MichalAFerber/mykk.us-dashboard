@@ -7,6 +7,9 @@
 //   - zero `securitypolicyviolation` events (the DOM event, not console text);
 //   - no horizontal overflow (scrollWidth <= clientWidth) at 390 and 767;
 //   - no uncaught page errors.
+// It opens the home page once more as start.mykk.us, the one host that loads
+// Plausible, and checks that no bookmark's address and nothing private about the
+// page view goes there.
 // It also loads the webmanifest through Chromium's own manifest path, which is
 // subject to the CSP, and fires one deliberate violation at the end to prove the
 // listener and the CSP header are live, so a zero above cannot be vacuous.
@@ -126,6 +129,91 @@ for (const [label, path] of [['home', '/'], ['404', '/no-such-page']]) {
     }
     await context.close();
   }
+}
+
+// PLAUSIBLE NEVER LEARNS WHAT A PERSON BOOKMARKED. The outbound-links and
+// file-downloads versions of its script send the full address of every link
+// opened, and on this page those are the person's own bookmarks. Plausible loads
+// only on start.mykk.us, so the built site is served under that name, and the
+// real plain script (test/fixtures) runs here. The script skips automated
+// browsers unless window.__plausible is set.
+{
+  const HOSTED = 'https://start.mykk.us';
+  const SECRET = 'private-4471';
+  const BOOKMARK = `https://records.example.test/${SECRET}`;
+  const tracker = readFileSync(new URL('./fixtures/plausible-script.js.txt', import.meta.url), 'utf8');
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });
+  await context.addInitScript(([hosted, bookmark, secret]) => {
+    window.__plausible = true;
+    if (location.origin !== hosted) return;
+    const at = (id, url) => ({ id, name: `Bookmark ${id}`, url, iconUrl: '', bgColor: '', target: '_self', folder: null });
+    localStorage.setItem('dashboard-shortcuts', JSON.stringify([at(1, `${bookmark}?token=1`), at(2, `${bookmark}.pdf`)]));
+    localStorage.setItem('dashboard-settings', JSON.stringify({ pageTitle: secret }));
+  }, [HOSTED, BOOKMARK, SECRET]);
+  const scripts = [];
+  const events = [];
+  const opened = [];
+  await context.route('**/*', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin === HOSTED) {
+      return route.fulfill({ response: await route.fetch({ url: `${ORIGIN}${url.pathname}` }) });
+    }
+    if (url.pathname === '/api/event') {
+      events.push(req.postData());
+      return route.fulfill({ status: 202, headers: { 'Access-Control-Allow-Origin': '*' }, body: 'ok' });
+    }
+    if (url.hostname.startsWith('plausible.')) {
+      scripts.push(url.pathname);
+      return route.fulfill({ contentType: 'text/javascript', body: tracker });
+    }
+    if (req.resourceType() === 'document') {
+      opened.push(req.url());
+      return route.fulfill({
+        contentType: 'text/html', headers: { 'Referrer-Policy': 'unsafe-url' }, body: `<a href="${HOSTED}/">MyKK</a>`,
+      });
+    }
+    const type = { script: 'text/javascript', stylesheet: 'text/css' }[req.resourceType()];
+    return type ? route.fulfill({ contentType: type, body: '' }) : route.fulfill({ status: 204 });
+  });
+
+  const page = await context.newPage();
+  const viewed = async (arrive) => {
+    const before = events.length;
+    await arrive();
+    await page.waitForSelector('.shortcut[data-id="1"]', { state: 'visible' });
+    for (let i = 0; i < 50 && events.length === before; i++) await page.waitForTimeout(100);
+  };
+  // A query and a hash, then a link from a private page that sends its full address.
+  await viewed(() => page.goto(`${HOSTED}/?q=${SECRET}#${SECRET}`));
+  await page.goto(BOOKMARK);
+  await viewed(() => page.click('a'));
+  check('control: Plausible received the page views', events.filter((e) => JSON.parse(e).n === 'pageview').length === 2,
+    events.join(' ') || 'no event was sent');
+
+  const ways = {
+    click: (link) => link.click(),
+    'middle click': (link) => link.click({ button: 'middle' }),
+    'Ctrl-click': (link) => link.click({ modifiers: ['Control'] }),
+    Enter: (link) => link.press('Enter'),
+  };
+  for (const [way, act] of Object.entries(ways)) {
+    for (const id of [1, 2]) {
+      await viewed(() => page.goto(`${HOSTED}/`));
+      const before = opened.length;
+      // The name, not the tile: the tile's corner holds the edit and delete buttons.
+      const link = page.locator(`.shortcut[data-id="${id}"]`);
+      await act(way === 'Enter' ? link : link.locator('.shortcut-name'));
+      for (let i = 0; i < 50 && opened.length === before; i++) await page.waitForTimeout(100);
+      check(`control: ${way} opened ${id === 2 ? 'the PDF' : 'the page'}`, opened.length > before);
+    }
+  }
+  await page.waitForTimeout(500); // a late event from the last click
+  check('Plausible: only the plain script.js loads', scripts.length > 0 && scripts.every((s) => s === '/js/script.js'),
+    [...new Set(scripts)].join(', ') || 'no Plausible script was requested');
+  const leaks = events.filter((e) => e.includes(SECRET) || e.includes('records.example.test'));
+  check('Plausible: no bookmark, query, hash, referrer, or page title is sent', leaks.length === 0, leaks[0]);
+  await context.close();
 }
 
 // The stub stood where production would have been: the Firebase SDK request,

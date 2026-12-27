@@ -30,10 +30,20 @@
          downloaded copies of this file never phone home. -->
     <script>
         if (location.hostname === 'start.mykk.us') {
+            // A page view reports this page and nothing else. The script sends
+            // the whole address and the whole referrer, and either can be private.
+            var dropAddressExtras = function () {
+                if (location.search || location.hash) history.replaceState(history.state, '', location.pathname);
+            };
+            dropAddressExtras();
+            window.addEventListener('pageshow', function (e) { if (e.persisted) dropAddressExtras(); });
+            Object.defineProperty(document, 'referrer', { value: '' });
+            // Plain script.js only. The outbound-links and file-downloads versions
+            // send the full address of every bookmark a person opens.
             var plausible = document.createElement('script');
             plausible.defer = true;
             plausible.setAttribute('data-domain', 'start.mykk.us');
-            plausible.src = 'https://plausible.tgwab.us/js/script.outbound-links.file-downloads.tagged-events.js';
+            plausible.src = 'https://plausible.tgwab.us/js/script.js';
             document.head.appendChild(plausible);
         }
     </script>
