@@ -6130,7 +6130,9 @@
             const counts = `This computer has ${count}; the cloud copy has ${(theirs.shortcuts || []).length}.`;
             const list = (title, lines) => lines.length ? [title + '\n' + lines.map(line => '\u2022 ' + line).join('\n')] : [];
 
-            const lostHere = whatIsLost(mine, theirs, { fromHere: true, newer: untouched });
+            // Edits made elsewhere to an unchanged copy come in unasked. A question names them all the same.
+            const gone = whatIsLost(mine, theirs, { fromHere: true, newer: untouched });
+            const lostHere = gone.length ? whatIsLost(mine, theirs, { fromHere: true }) : gone;
             const lostThere = whatIsLost(theirs, mine, { fromHere: false });
             const backHere = wouldComeBack(record, itemsHere, itemsThere);
             const backThere = wouldComeBack(record, itemsThere, itemsHere);
@@ -6530,6 +6532,7 @@
             if (e.key === 'dashboard-widget-grid-v2') setTimeout(() => {
                 const stored = readStoredSettings();
                 if (!stored || stored.activePage === settings.activePage) loadWidgetPositions();
+                else applyWidgetPositions((readStored('dashboard-page-' + settings.activePage) || {}).widgetPositions);
             }, 300);
             if (e.key === CLOUD_RECORD_KEY && cloudSyncState.user) {
                 const record = cloudRecord();

@@ -170,10 +170,13 @@ const cloudCopy = (...marks) => ({ settings: { theme: 'light', icsFeeds: [{ id: 
   pc.asked.length = 0;
   await press(page, 'cloud-pull-btn');
   check('sync: Pull with nothing to lose here just pulls', (await names(page)).endsWith('More,Added') && pc.asked.length === 0, `${await names(page)} asked ${pc.asked}`);
-  setCloud({ ...cloud, shortcuts: [mark(1, 'Newer')] });
+  await page.evaluate(() => { settings.greetingName = 'Ann'; saveSettings(); });
+  await press(page, 'cloud-push-btn');
+  setCloud({ ...cloud, shortcuts: [mark(1, 'Newer')], settings: { ...cloud.settings, greetingName: 'Bea' } });
   await press(page, 'cloud-pull-btn');
   check('sync: Pull asks before bookmarks leave this computer, with both counts and their names', await names(page) === 'Newer' && pc.asked.length === 1 &&
     pc.asked[0].includes('This computer has 7 bookmarks; the cloud copy has 1.') && pc.asked[0].includes('7 bookmarks: Work, Bank, Extra, and 4 more'), pc.asked[0]);
+  check('sync: that question names the settings it replaces too', /other settings/.test(pc.asked[0]), pc.asked[0]);
 
   pc.offline = true;
   await add(page, 'Offline');
@@ -436,7 +439,10 @@ for (const yes of [false, true]) {
   // Each tab has its own dashboard page open.
   const move = (page, row) => page.evaluate((r) => { const el = document.querySelector('[data-widget="search"]'); el.style.gridColumnStart = 1; el.style.gridRowStart = r; saveWidgetPositions(); }, row);
   await move(a, 20);
-  await b.evaluate(() => switchPage('p2'));
+  await b.waitForTimeout(500);
+  await b.evaluate(() => { const el = document.querySelector('[data-widget="time"]'); el.style.gridColumnStart = 1; el.style.gridRowStart = 25; saveWidgetPositions(); switchPage('p2'); });
+  check('tabs: a widget moved in one tab moves in the other, even if the first then opens another page',
+    await until(() => a.evaluate(() => document.querySelector('[data-widget="time"]').style.gridRowStart === '25')));
   await addFeed(b, 'OnWork');
   await move(b, 30);
   await a.evaluate(() => { settings.greetingName = 'Bea'; saveSettings(); });
