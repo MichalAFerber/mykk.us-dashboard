@@ -4,7 +4,7 @@
 // NO REQUEST LEAVES THIS MACHINE: Google sign-in and Firestore are the stand-ins
 // below, and everything else gets an empty answer. One browser context is one
 // computer; two pages in a context are two tabs.
-/* global settings, shortcuts, saveSettings, applySettings, openEditShortcut, updateIntegrationsVisibility, switchPage, addTodo, saveWidgetPositions */ // the page's own
+/* global settings, shortcuts, saveSettings, applySettings, openEditShortcut, updateIntegrationsVisibility, switchPage, addTodo, saveWidgetPositions, shortcutFolders, saveShortcutFolders */ // the page's own
 import { chromium } from 'playwright';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -493,7 +493,7 @@ for (const yes of [false, true]) {
     localStorage.setItem('dashboard-page-p2', JSON.stringify({ widgetPositions: { search: { col: 1, row: 9 } } }));
     settings.pages.push({ id: 'p2', name: 'Work' });
     saveSettings();
-    shortcutFolders = [{ id: 'f1', name: 'Bills' }];
+    shortcutFolders.push({ id: 'f1', name: 'Bills' });
     saveShortcutFolders();
   });
   await page.setInputFiles('#import-file', file('pages.json', { settings: await page.evaluate(() => settings), shortcutFolders: [], pageData: { p2: { widgetPositions: {} } } }));
