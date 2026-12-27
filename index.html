@@ -7785,6 +7785,8 @@
         }
 
         async function loadWeather() {
+            // Without Pro the widget is hidden, so the location and key go to nobody.
+            if (!isExtensionSubscriptionActive()) return;
             const container = document.getElementById('weather-content');
 
             if (!settings.weatherApiKey || !settings.weatherLocation) {

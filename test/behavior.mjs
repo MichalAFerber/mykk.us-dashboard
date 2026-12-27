@@ -68,7 +68,7 @@ const RSS = { status: 'ok', items: [{ title: 'Made-up headline', link: 'https://
 // A computer: its own storage, its own answers to the page's questions.
 async function computer({ store = {}, pro = null, version = '1.0.9', width = 1280, height = 800, now } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block' });
-  const pc = { context, asked: [], answer: true, offline: false, feedServices: [] };
+  const pc = { context, asked: [], answer: true, offline: false, feedServices: [], outside: [] };
   if (now) await context.clock.setFixedTime(new Date(now));
   await context.addInitScript(([data, active, ext]) => {
     if (location.origin !== 'https://start.mykk.us') return;
@@ -97,6 +97,7 @@ async function computer({ store = {}, pro = null, version = '1.0.9', width = 128
       }
       return route.fulfill({ status: 200, headers, body: JSON.stringify({ doc: sorted(cloud), version: cloudVersion }) });
     }
+    pc.outside.push(url.host);
     if (/rss2json|corsproxy|allorigins/.test(url.host)) {
       pc.feedServices.push(url.host);
       return route.fulfill({ contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(RSS) });
@@ -546,6 +547,35 @@ for (const width of [901, 1280, 1440, 1920]) {
       `${before}, ${during}, ${await sent()}`);
     check(`RSS: and the open widget says why (${version})`, await tab.locator('#rss-content-rss-1').getByText("subscription isn't active").isVisible());
     check(`RSS: the feed is still saved after Pro ends (${version})`, (await tab.evaluate(() => settings.rssFeeds.length)) === 1);
+    await pc.context.close();
+  }
+}
+
+// ---- A widget that isn't shown asks nobody for anything ----
+const askedOf = (pc, host) => pc.outside.filter((h) => h === host).length;
+const settled = (page) => page.waitForTimeout(500);
+{
+  const weather = { showWeather: true, weatherApiKey: 'made-up', weatherLocation: 'Springfield' };
+  const store = { 'dashboard-settings': weather };
+  for (const [who, pro] of [['no extension', null], ['the extension and no Pro', false]]) {
+    const pc = await computer({ store, pro });
+    const page = await pc.tab();
+    await page.evaluate(() => { saveSettings(); applySettings(); });
+    await settled(page);
+    check(`hidden: with ${who}, the weather location and key go to nobody`, askedOf(pc, 'api.openweathermap.org') === 0, pc.outside);
+    check(`hidden: and both stay in the settings (${who})`, await page.evaluate((w) => {
+      const saved = JSON.parse(localStorage.getItem('dashboard-settings'));
+      return Object.keys(w).every((k) => saved[k] === w[k]);
+    }, weather));
+    if (pro === false) {
+      await page.evaluate(() => { window.setPro(true); applySettings(); });
+      check('hidden: the weather loads once Pro is on and the page is drawn again',
+        await until(() => askedOf(pc, 'api.openweathermap.org') > 0) && await page.isVisible('#weather-widget'));
+      const before = askedOf(pc, 'api.openweathermap.org');
+      await page.evaluate(() => { window.setPro(false); applySettings(); });
+      await settled(page);
+      check('hidden: and stops when Pro ends', askedOf(pc, 'api.openweathermap.org') === before);
+    }
     await pc.context.close();
   }
 }
