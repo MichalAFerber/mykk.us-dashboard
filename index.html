@@ -5987,13 +5987,13 @@
         const CLOUD_RECORD_KEY = 'dashboard-cloud-sync';
         const CLOUD_FIELDS = ['settings', 'shortcuts', 'widgetPositions', 'lastModified', 'version'];
         const CLOUD_DIFFERENT_TEXT = 'This computer and your cloud copy are different. Choose Push or Pull.';
-        const CLOUD_FOREIGN_TEXT = 'What\'s on this computer was last synced with another account. Choose Push or Pull.';
+        const CLOUD_FOREIGN_TEXT = 'What\'s on this computer was last used with another account. Choose Push or Pull.';
         const CLOUD_PAUSED_TEXT = 'Paused. ' + CLOUD_DIFFERENT_TEXT;
         const CLOUD_CANCEL_TEXT = 'Cancel changes nothing and pauses sync until you choose Push or Pull in Settings.';
 
         // uid: the account signed in. base: the copy last pushed or pulled. sent: a copy
         // whose push had no answer yet. owner: the account this computer's copy was last
-        // synced with, which outlives signing in to another one. held: everything here was
+        // used with, which outlives signing in to another one. held: everything here was
         // reset, so nothing goes to the cloud until the person says so.
         function cloudRecord() {
             const uid = cloudSyncState.user.uid;
@@ -6177,7 +6177,7 @@
             const foreign = record.owner !== record.uid;
             const pressed = why === 'push' || why === 'pull';
             const count = plural(mine.shortcuts.length, 'bookmark');
-            const saveHere = 'What\'s on this computer was last synced with another account. Save it to this account\'s cloud copy?\n\n' +
+            const saveHere = 'What\'s on this computer was last used with another account. Save it to this account\'s cloud copy?\n\n' +
                 'OK gives this account the bookmarks, settings, and layout on this computer, with any keys saved in the settings.';
             const ask = (...parts) => [...parts, CLOUD_CANCEL_TEXT].join('\n\n');
             if (!theirs) {
@@ -6210,7 +6210,7 @@
             const backThere = wouldComeBack(record, itemsThere, itemsHere);
             const nothingToAsk = !lostHere.length && !backHere.length;
             const pull = () => ({ act: 'pull', foreign, question: ask('Use your cloud copy on this computer?',
-                ...(foreign ? ['What\'s on this computer was last synced with another account.'] : []), counts,
+                ...(foreign ? ['What\'s on this computer was last used with another account.'] : []), counts,
                 ...list('OK removes or replaces these on this computer:', lostHere),
                 ...list('You removed these here, and OK brings them back:', backHere)) });
             const push = () => ({ act: 'push', foreign, question: ask(foreign ? saveHere : 'Replace your cloud copy with what\'s on this computer?', counts,
@@ -6417,7 +6417,9 @@
                         const snap = await tx.get(docRef);
                         const mine = localCloudCopy(!auto && why !== 'push');
                         const theirs = snap.exists ? readCloudCopy(snap.data()) : null;
-                        const next = planSync(why, mine, theirs, cloudRecord());
+                        const record = cloudRecord();
+                        const next = planSync(why, mine, theirs, record);
+                        next.held = record.held;
                         const copy = next.act === 'pull' ? theirs : mine;
                         next.theirs = theirs;
                         next.synced = { print: cloudFingerprint(copy), items: itemsIn(copy), page: openPage(copy) };
@@ -6439,6 +6441,8 @@
                     cloudSyncState.retryWait = 30000;
                     clearTimeout(cloudSyncState.retryTimer);
                     cloudSyncState.retry = null;
+                    // The first account seen here owns what's here, synced or not.
+                    if (!readStored(CLOUD_RECORD_KEY)) saveCloudRecord({});
                     if (plan.wait || (plan.question && !mayAsk())) {
                         updateCloudSyncUI('waiting', plan.foreign ? CLOUD_FOREIGN_TEXT : CLOUD_DIFFERENT_TEXT);
                         return;
@@ -6454,7 +6458,9 @@
                         return;
                     }
                     if (plan.act === 'pull') takeCloudCopy(plan.theirs, plan.foreign);
-                    saveCloudRecord({ base: plan.synced, sent: undefined, paused: false, held: undefined, owner: uid });
+                    // A Reset in another tab may have come since, and still holds.
+                    const held = plan.held ? undefined : cloudRecord().held;
+                    saveCloudRecord({ base: plan.synced, sent: undefined, paused: false, held, owner: uid });
                     updateCloudSyncUI('synced', plan.act === 'pull' ? 'Pulled from cloud' : 'Synced just now');
                     return;
                 }
@@ -6615,11 +6621,7 @@
             if (e.key === 'dashboard-todos') loadTodos();
             if (e.key && e.key.startsWith('notepad')) reloadOpenNote();
             // After a moment, so that a page change in the other tab is all there.
-            if (e.key === 'dashboard-widget-grid-v2') setTimeout(() => {
-                const stored = readStoredSettings();
-                if (!stored || stored.activePage === settings.activePage) loadWidgetPositions();
-                else applyWidgetPositions((readStored('dashboard-page-' + settings.activePage) || {}).widgetPositions);
-            }, 300);
+            if (e.key === 'dashboard-widget-grid-v2') setTimeout(loadWidgetPositions, 300);
             if (e.key === 'dashboard-settings') setTimeout(() => {
                 const stored = readStoredSettings();
                 if (stored && Array.isArray(stored.pages) && !stored.pages.some(p => p.id === settings.activePage) && !unsavedSettings()) takeStoredSettings();
@@ -9675,13 +9677,16 @@
             renderPageTabs();
         }
 
-        function savePageState(pageId) {
-            // The saved layout belongs to whichever page was saved last, maybe in another tab.
+        // The saved layout belongs to whichever page was saved last, maybe in another tab.
+        function storedPositions(pageId) {
             const stored = readStoredSettings();
-            const positions = !stored || stored.activePage === pageId ? readStored('dashboard-widget-grid-v2')
+            return !stored || stored.activePage === pageId ? readStored('dashboard-widget-grid-v2')
                 : (readStored('dashboard-page-' + pageId) || {}).widgetPositions;
+        }
+
+        function savePageState(pageId) {
             const state = {
-                widgetPositions: positions || {},
+                widgetPositions: storedPositions(pageId) || {},
                 widgetSizes: { ...settings.widgetSizes },
                 widgetVisibility: Object.fromEntries(PAGE_KEYS.map(key => [key, settings[key]]))
             };
@@ -10702,15 +10707,11 @@
             localStorage.removeItem('dashboard-widget-positions');
             localStorage.removeItem('dashboard-widget-positions-v2');
             localStorage.removeItem('dashboard-widget-grid');
-            const saved = localStorage.getItem('dashboard-widget-grid-v2');
-            if (saved) {
-                try {
-                    const positions = JSON.parse(saved);
-                    applyWidgetPositions(positions);
-                } catch (e) {
-                    // Invalid saved data — let auto-flow handle layout
-                    clearWidgetPositions();
-                }
+            try {
+                applyWidgetPositions(storedPositions(settings.activePage));
+            } catch (e) {
+                // Invalid saved data — let auto-flow handle layout
+                clearWidgetPositions();
             }
             // No saved positions: auto-flow with dense packing handles layout
         }

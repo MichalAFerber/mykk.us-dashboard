@@ -379,7 +379,7 @@ for (const yes of [false, true]) {
   await add(page, 'Next');
   await page.waitForTimeout(PUSH_WAIT);
   check(`accounts: a second account gets this computer's copy only after a yes (${yes ? 'OK' : 'Cancel'})`, pc.asked.length === 1 &&
-    pc.asked[0].includes('last synced with another account') && (yes ? cloudNames().endsWith('Private,Next') : cloud === null), cloudNames() + ' asked ' + pc.asked);
+    pc.asked[0].includes('last used with another account') && (yes ? cloudNames().endsWith('Private,Next') : cloud === null), cloudNames() + ' asked ' + pc.asked);
   await pc.context.close();
 }
 
@@ -465,6 +465,27 @@ for (const yes of [false, true]) {
   await pc.context.close();
 }
 {
+  // Reset in one tab, while the other one's change is on its way to the cloud.
+  setCloud(null);
+  const pc = await computer({ store: { ...signedIn, 'dashboard-shortcuts': [mark(1, 'One')], 'dashboard-settings': { rssFeeds: [feed('Mine')] } } });
+  const [a, b] = [await pc.tab(), await pc.tab()];
+  await add(a, 'Two');
+  await until(() => cloudNames() === 'One,Two');
+  pc.delay = 1500;
+  await add(a, 'Three');
+  await a.waitForTimeout(4000);
+  const reloaded = b.waitForEvent('load');
+  await press(b, 'reset-defaults');
+  await reloaded; await ready(b);
+  await until(() => cloudNames() === 'One,Two,Three');
+  await b.waitForTimeout(500);
+  pc.delay = 0;
+  await add(b, 'Four');
+  await b.waitForTimeout(PUSH_WAIT);
+  check('reset: a push already on its way doesn\'t undo that', cloudNames() === 'One,Two,Three' && cloud.settings.rssFeeds.length === 1, `${cloudNames()} ${cloud.settings.rssFeeds.length}`);
+  await pc.context.close();
+}
+{
   // The cloud copy holds one dashboard page. This one was rearranged here, and an older one comes back.
   setCloud(null);
   const pages = [{ id: 'default', name: 'Home' }, { id: 'p2', name: 'Work' }];
@@ -532,6 +553,27 @@ for (const how of ['deleted in the other tab', 'missing from a pulled copy']) {
   await other.evaluate(() => { settings.greetingName = 'Bob'; saveSettings(); });
   await page.waitForTimeout(PUSH_WAIT);
   check('accounts: and they don\'t reach the second person\'s dashboard or cloud copy', !(await feeds(page)).includes('Hers') && !(await feeds(other)).includes('Hers') && !JSON.stringify(cloud).includes('Hers'), JSON.stringify(cloud.settings.rssFeeds));
+  await pc.context.close();
+}
+{
+  // The first person signed in, but never chose Push or Pull.
+  setCloud(cloudCopy(mark(1, 'Work')));
+  const pc = await computer({ store: { 'dashboard-shortcuts': [mark(1, 'Hers')] } });
+  const page = await pc.tab();
+  pc.answer = false;
+  pc.delay = 1000;
+  await signIn(page);
+  await page.keyboard.press('a'); // so the question becomes the line
+  await until(() => line(page));
+  pc.delay = 0;
+  await press(page, 'cloud-signout-btn');
+  await page.evaluate(() => { localStorage.setItem('fake-uid', 'u2'); });
+  setCloud(null);
+  pc.asked.length = 0;
+  await signIn(page);
+  await add(page, 'More');
+  await page.waitForTimeout(PUSH_WAIT);
+  check('accounts: a second person is asked even if the first never synced', cloud === null && pc.asked.length === 1 && pc.asked[0].includes('last used with another account'), `${cloudNames()} asked ${pc.asked}`);
   await pc.context.close();
 }
 {
@@ -677,6 +719,13 @@ for (const how of ['deleted in the other tab', 'missing from a pulled copy']) {
     await until(() => a.evaluate(() => document.querySelector('[data-widget="time"]').style.gridRowStart === '25')));
   await addFeed(b, 'OnWork');
   await move(b, 30);
+  await a.waitForTimeout(500); // until it has drawn what the other tab saved
+  await a.evaluate(() => { document.getElementById('settings-btn').click(); settings.greetingName = 'No'; });
+  pc.answer = false;
+  await press(a, 'settings-back');
+  const shown20 = await a.evaluate(() => document.querySelector('[data-widget="search"]').style.gridRowStart);
+  check('tabs: discarding a change in Settings keeps this tab\'s layout, not the other tab\'s', shown20 === '20', shown20);
+  pc.answer = true;
   await a.evaluate(() => { settings.greetingName = 'Bea'; saveSettings(); });
   await b.close();
   const rowOf = () => a.evaluate(() => JSON.parse(localStorage.getItem('dashboard-widget-grid-v2')).search.row);
