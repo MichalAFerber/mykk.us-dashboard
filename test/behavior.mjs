@@ -346,9 +346,9 @@ for (const ok of [false, true]) {
     ['an open drawing', () => click('paint-btn'), async () => true, () => click('close-paint')],
     ['a note being typed', async () => { await click('notepad-btn'); await page.fill('#notepad-textarea', 'half a note'); },
       () => page.evaluate(() => document.getElementById('notepad-lightbox').classList.contains('active') && document.getElementById('notepad-textarea').value === 'half a note'), () => click('close-notepad')],
-    ['a task being typed', () => page.fill('#todo-input', 'half a task'), async () => await page.inputValue('#todo-input') === 'half a task', () => page.press('#todo-input', 'Enter')],
+    ['a task being typed', async () => { await page.fill('#todo-input', 'half a task'); await page.$eval('#todo-input', (i) => i.blur()); }, async () => await page.inputValue('#todo-input') === 'half a task', () => page.press('#todo-input', 'Enter')],
     ['a focus being typed', () => page.fill('#focus-input', 'half a focus'), async () => await page.inputValue('#focus-input') === 'half a focus', () => page.press('#focus-input', 'Enter')],
-    ['a bookmark being typed', async () => { await click('add-shortcut-btn'); await page.fill('#shortcut-name', 'Half'); },
+    ['a bookmark being typed', async () => { await click('add-shortcut-btn'); await page.fill('#shortcut-name', 'Half'); await page.focus('#shortcut-url'); },
       async () => await page.inputValue('#shortcut-name') === 'Half', () => page.keyboard.press('Escape')],
     ['open settings', () => click('settings-btn'), async () => true, () => page.keyboard.press('Escape')],
   ];
