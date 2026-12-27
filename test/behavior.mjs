@@ -489,6 +489,16 @@ for (const yes of [false, true]) {
   await until(() => pc.asked.length === 2);
   check('import: a file that would replace bookmarks asks first, and Cancel keeps them', /Import this file\?[^]*2 bookmarks:/.test(pc.asked[1]) &&
     await page.evaluate(() => localStorage.getItem('dashboard-shortcuts')) === before, pc.asked[1]);
+  await page.evaluate(() => {
+    localStorage.setItem('dashboard-page-p2', JSON.stringify({ widgetPositions: { search: { col: 1, row: 9 } } }));
+    settings.pages.push({ id: 'p2', name: 'Work' });
+    saveSettings();
+    shortcutFolders = [{ id: 'f1', name: 'Bills' }];
+    saveShortcutFolders();
+  });
+  await page.setInputFiles('#import-file', file('pages.json', { settings: await page.evaluate(() => settings), shortcutFolders: [], pageData: { p2: { widgetPositions: {} } } }));
+  await until(() => pc.asked.length === 3);
+  check('import: the question names folders and other pages too', /1 bookmark folder: Bills/.test(pc.asked[2]) && /other dashboard page: Work/.test(pc.asked[2]), pc.asked[2]);
   pc.answer = true;
   const reloaded = page.waitForEvent('load');
   await page.setInputFiles('#import-file', good);

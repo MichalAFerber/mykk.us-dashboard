@@ -6592,12 +6592,19 @@
                 try {
                     const data = JSON.parse(e.target.result);
                     if (!data || !(data.settings || Array.isArray(data.shortcuts))) throw new Error('Not a MyKK file');
+                    savePageState(settings.activePage); // the file may open another page
                     const lost = nothingSavedHere() ? [] : whatIsLost(localCloudCopy(), readCloudCopy(data), { fromHere: true });
                     const tasks = Array.isArray(data.todos) ? todos.filter(t => !data.todos.some(d => d && d.text === t.text)) : [];
                     if (tasks.length) lost.push(namedItems(tasks.map(t => ({ name: t.text })), 'task'));
+                    const folders = Array.isArray(data.shortcutFolders) ? shortcutFolders.filter(f => !data.shortcutFolders.some(d => d && d.id === f.id)) : [];
+                    if (folders.length) lost.push(namedItems(folders, 'bookmark folder'));
+                    const pages = (settings.pages || []).filter(({ id }) => {
+                        const [mine, theirs] = [readStored('dashboard-page-' + id), (data.pageData || {})[id]];
+                        return mine && theirs && id !== openPage(data) && !same(sorted(mine), sorted(theirs));
+                    });
+                    if (pages.length) lost.push('the feeds, widgets, and layout on ' + namedItems(pages, 'other dashboard page'));
                     if (lost.length && !confirm(['Import this file?', 'OK removes or replaces these on this computer:\n' +
                         lost.map(line => '\u2022 ' + line).join('\n'), 'Cancel changes nothing.'].join('\n\n'))) return;
-                    savePageState(settings.activePage); // the file may open another page
                     if (data.settings) {
                         settings = { ...copyDefaults(), ...data.settings };
                         settingsLastStored = null;
