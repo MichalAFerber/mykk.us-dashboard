@@ -11,6 +11,8 @@ const results = [];
 const check = (name, ok, detail) => results.push([name, Boolean(ok), detail]);
 
 // One browser: its caches last, and `start` runs the worker as if it had just been woken.
+let now = Date.parse('2026-01-05T12:00:00Z');
+class Clock extends Date { static now() { return now; } }
 function browser(cacheNames, tabs) {
   const stores = new Map(cacheNames.map((name) => [name, new Map()]));
   const key = (request) => String(request.url || request);
@@ -34,48 +36,62 @@ function browser(cacheNames, tabs) {
       clients: { claim: async () => {}, matchAll: async () => tabs.filter((t) => !t.closed), get: async (id) => tabs.find((t) => t.id === id && !t.closed) },
     };
     vm.runInNewContext(source, { self, caches: { open, keys: async () => [...stores.keys()], delete: async (name) => stores.delete(name) },
-      fetch: async () => new Response('new'), Response, URL, Promise, setTimeout: (f) => setTimeout(f, 0) });
+      fetch: async () => new Response('new'), Response, URL, Promise, Date: Clock, setTimeout: (f) => setTimeout(f, 0) });
     return async (type, event = {}) => {
       const waits = [];
-      handlers[type]?.({ ...event, waitUntil: (p) => waits.push(p), respondWith: (p) => waits.push(p) });
+      handlers[type]?.({ source: { postMessage: (m) => replies.push(m) }, ...event, waitUntil: (p) => waits.push(p), respondWith: (p) => waits.push(p) });
       const done = await Promise.race([Promise.all(waits).then(() => true), new Promise((r) => { setTimeout(r, 2000, false); })]);
       return done;
     };
   };
   return { start, stores };
 }
+const replies = [];
 const tab = (id, visibilityState) => ({ id, url: 'https://start.mykk.us/', visibilityState });
 const opened = { request: { method: 'GET', mode: 'navigate', url: 'https://start.mykk.us/' } };
+
+// New pages send a message every minute, and when the person changes tabs.
+const minutes = async (send, n) => { for (let i = 0; i < n; i++) { now += 60000; await send('message'); } };
 
 {
   const [hidden, visible] = [tab('a', 'hidden'), tab('b', 'visible')];
   const { start, stores } = browser(['mykk-shell-v1', 'mykk-runtime-v1'], [hidden, visible]);
   let send = start();
   const finished = await send('install') && await send('activate');
-  check('release: a tab out of sight reloads at once', hidden.reloads === 1);
-  check('release: the tab in use is left alone', !visible.reloads);
-  check('release: activation doesn\'t wait for the reload', finished);
+  check('release: activation finishes', finished);
   check('release: the old caches go', ![...stores.keys()].some((name) => name.endsWith('-v1')), [...stores.keys()].join());
-  await send('message');
-  check('release: the tab in use is still left alone when tabs change', !visible.reloads);
-  visible.visibilityState = 'hidden';
-  send = start(); // the browser stops an idle worker and starts it again
-  await send('message');
-  check('release: it reloads once it is out of sight', visible.reloads === 1 && hidden.reloads === 1, `${visible.reloads} ${hidden.reloads}`);
-  await send('message');
   await send('fetch', opened);
-  check('release: each tab reloads only once', visible.reloads === 1 && hidden.reloads === 1, `${visible.reloads} ${hidden.reloads}`);
+  await minutes(send, 4);
+  check('release: no tab reloads in the first minutes, since one may hold a half-typed form', !hidden.reloads && !visible.reloads);
+  send = start(); // the browser stops an idle worker and starts it again
+  await minutes(send, 2);
+  check('release: a tab out of sight for five minutes reloads, and the one in use doesn\'t', hidden.reloads === 1 && !visible.reloads, `${hidden.reloads} ${visible.reloads}`);
+  check('release: the pages are not told to stop while one is left', replies.length === 0);
+
+  visible.visibilityState = 'hidden';
+  await minutes(send, 3);
+  visible.visibilityState = 'visible'; // back to it, to go on typing
+  await minutes(send, 1);
+  visible.visibilityState = 'hidden';
+  await minutes(send, 4);
+  check('release: going back to a tab starts its five minutes again', !visible.reloads);
+  now += 3600000; // nobody was watching: it may have been used a second ago
+  await send('message');
+  check('release: so does an hour that nobody watched', !visible.reloads);
+  await minutes(send, 6);
+  check('release: then it reloads, once', visible.reloads === 1 && hidden.reloads === 1, `${visible.reloads} ${hidden.reloads}`);
+  await send('message');
+  check('release: and the pages can stop sending', replies.length > 0);
 }
 {
-  const [left, closed] = [tab('a', 'visible'), tab('b', 'visible')];
-  const { start } = browser(['mykk-shell-v1'], [left, closed]);
+  const closed = tab('b', 'hidden');
+  const { start } = browser(['mykk-shell-v1'], [closed]);
   const send = start();
   await send('install');
   await send('activate');
-  left.visibilityState = 'hidden';
   closed.closed = true;
-  await send('fetch', opened);
-  check('release: opening a new tab reloads the one it covers', left.reloads === 1 && !closed.reloads);
+  await minutes(send, 7);
+  check('release: a closed tab is forgotten', !closed.reloads);
 }
 {
   const first = tab('a', 'hidden');

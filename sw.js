@@ -56,43 +56,53 @@ self.addEventListener('activate', (event) => {
         // No older shell means a first visit, with nothing to replace.
         if (!old.some((key) => key.startsWith('mykk-shell-'))) return;
         const tabs = await self.clients.matchAll({ type: 'window' });
-        await (await caches.open(SHELL_CACHE)).put(OLD_TABS, new Response(JSON.stringify(tabs.map((tab) => tab.id))));
-        await reloadOldTabs();
+        await saveOldTabs({ checked: Date.now(), hiddenSince: Object.fromEntries(tabs.map((tab) => [tab.id, Date.now()])) });
     })());
 });
 
-// Tabs that opened before this version. Kept in the cache, because the browser
-// stops an idle worker and everything it holds.
+// Tabs that opened before this version, and since when each is known to be out of
+// sight. Kept in the cache, because the browser stops an idle worker and everything
+// it holds.
 const OLD_TABS = './old-tabs';
-let oldTabsGone = false;
+const HIDDEN_FOR = 5 * 60 * 1000;
+const UNWATCHED = 2.5 * 60 * 1000;
 
-// Reload each old tab that is out of sight. The one in use may hold something half
-// typed, which this worker can't see, so it waits until the person leaves it.
+async function saveOldTabs(state) {
+    await (await caches.open(SHELL_CACHE)).put(OLD_TABS, new Response(JSON.stringify(state)));
+}
+
+// Reload each old tab that has been out of sight for five minutes. It may hold a
+// half-filled form, which this worker can't see, and a person who only went to copy
+// something is back sooner. Says whether any are left.
 async function reloadOldTabs() {
-    if (oldTabsGone) return;
     const cache = await caches.open(SHELL_CACHE);
     const saved = await cache.match(OLD_TABS);
-    const waiting = [];
-    for (const id of saved ? await saved.json() : []) {
+    if (!saved) return false;
+    const { checked, hiddenSince } = await saved.json();
+    const now = Date.now();
+    const left = {};
+    for (const [id, since] of Object.entries(hiddenSince)) {
         const tab = await self.clients.get(id);
         if (!tab) continue; // closed, or reloaded by the person
-        if (tab.visibilityState !== 'hidden') waiting.push(id);
+        // After a gap in the messages, nobody knows where the person was.
+        if (tab.visibilityState !== 'hidden' || now - checked > UNWATCHED) left[id] = now;
+        else if (now - since < HIDDEN_FOR) left[id] = since;
         else tab.navigate(tab.url).catch(() => {}); // not awaited: it needs this worker to be active
     }
-    if (waiting.length) await cache.put(OLD_TABS, new Response(JSON.stringify(waiting)));
-    else {
-        await cache.delete(OLD_TABS);
-        oldTabsGone = true;
+    if (Object.keys(left).length) {
+        await saveOldTabs({ checked: now, hiddenSince: left });
+        return true;
     }
+    await cache.delete(OLD_TABS);
+    return false;
 }
 
-// When the person changes tabs, give the one they left a moment to go out of sight.
-function reloadOldTabsSoon() {
-    return new Promise((resolve) => { setTimeout(resolve, 1000); }).then(reloadOldTabs);
-}
-
-// A page sends this when it comes into view or goes out of it.
-self.addEventListener('message', (event) => event.waitUntil(reloadOldTabsSoon()));
+// Pages of this version send a message every minute, and when they come into view or
+// go out of it, which can be a moment before the next tab counts as visible.
+self.addEventListener('message', (event) => event.waitUntil((async () => {
+    await new Promise((resolve) => { setTimeout(resolve, 1000); });
+    if (!await reloadOldTabs()) event.source.postMessage('no old tabs');
+})()));
 
 // Serve from cache immediately, refresh the cache in the background.
 function staleWhileRevalidate(event, cacheName) {
@@ -119,7 +129,6 @@ self.addEventListener('fetch', (event) => {
     if (request.method !== 'GET') return;
 
     const url = new URL(request.url);
-    if (request.mode === 'navigate') event.waitUntil(reloadOldTabsSoon());
 
     // Navigations and same-origin shell assets.
     if (request.mode === 'navigate' || url.origin === self.location.origin) {

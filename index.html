@@ -1421,6 +1421,15 @@
             background: var(--modal-bg);
             z-index: 900;
         }
+        /* Room below the page, so that the last widget scrolls clear of it */
+        .sync-notice:not(.hidden) ~ .dashboard {
+            margin-bottom: 100px;
+        }
+        @media (max-width: 900px) {
+            .sync-notice:not(.hidden) ~ .dashboard {
+                margin-bottom: 220px;
+            }
+        }
         body.theme-light .sync-notice .weather-setup-btn {
             background: rgba(0, 0, 0, 0.08);
         }
@@ -4357,7 +4366,7 @@
         <p></p>
         <button class="weather-setup-btn" id="sync-notice-push">Push to Cloud</button>
         <button class="weather-setup-btn" id="sync-notice-pull">Pull from Cloud</button>
-        <button class="pro-notice-close" id="sync-notice-close" aria-label="Pause sync">×</button>
+        <button class="weather-setup-btn" id="sync-notice-pause">Pause sync</button>
     </div>
 
     <main class="dashboard" id="main-dashboard" role="main" style="visibility:hidden;">
@@ -5993,7 +6002,7 @@
 
         // uid: the account signed in. base: the copy last pushed or pulled. sent: a copy
         // whose push had no answer yet. owner: the account this computer's copy was last
-        // used with, which outlives signing in to another one. held: everything here was
+        // used with, which outlives signing in to another one. copy: it has a cloud copy. held: everything here was
         // reset, so nothing goes to the cloud until the person says so.
         function cloudRecord() {
             const uid = cloudSyncState.user.uid;
@@ -6091,14 +6100,22 @@
         // `to` grew out of `from`, so a changed thing is an edit and only a missing one is a
         // loss; `newerPage` says the same of what belongs to a dashboard page. `everyPage`
         // looks at them all, not only the one the cloud copy has open. `stock` counts the
-        // built-in bookmarks even if they are all that would go.
-        function whatIsLost(from, to, { fromHere, newer = false, newerPage = newer, everyPage = false, stock = true }) {
+        // built-in bookmarks even if they are all that would go. `synced` means that both grew
+        // out of one copy, so a setting that has its default value may have been put back to it.
+        function whatIsLost(from, to, { fromHere, newer = false, newerPage = newer, everyPage = false, stock = true, synced = false }) {
             const lines = [];
             const lose = (items, what) => { if (items.length) lines.push(namedItems(items, what)); };
             const lacks = (list, edited) => (item) => {
                 const match = list.find(t => t.id === item.id);
                 return !match || (!edited && !same(sorted(match), sorted(item)));
             };
+
+            // Does what both lists have come in the same order?
+            const sameOrder = (list, other) => {
+                const [mine, theirs] = [new Set(list), new Set(other)];
+                return same(list.filter(s => theirs.has(s)), other.filter(s => mine.has(s)));
+            };
+            const idsOf = (list) => list.map(item => item.id);
 
             const [mine, theirs] = [from.shortcuts || [], to.shortcuts || []];
             const [plainMine, plainTheirs] = [mine.map(plainBookmark), theirs.map(plainBookmark)];
@@ -6123,15 +6140,18 @@
                 }
                 lose(pagesOf(from).filter(lacks(pagesOf(to), newer)).reverse(), 'dashboard page');
             }
-            if (to.shortcuts && !newer) {
-                const common = (list, other) => { const has = new Set(other); return list.filter(s => has.has(s)); };
-                if (!same(common(plainMine, plainTheirs), common(plainTheirs, plainMine))) lines.push('the order of the bookmarks');
+            if (to.shortcuts && !newer && !sameOrder(plainMine, plainTheirs)) lines.push('the order of the bookmarks');
+            if (has) {
+                for (const [key, what] of Object.entries(PAGE_LISTS)) {
+                    if (!newerPage && parts.some(([a, b]) => !sameOrder(idsOf(listOf(a, key)), idsOf(listOf(b, key))))) lines.push(`the order of the ${what}s`);
+                }
+                if (!newer && !sameOrder(idsOf(pagesOf(from)), idsOf(pagesOf(to)))) lines.push('the order of the dashboard pages');
             }
             if (parts.some(([a, b]) => {
                 // A size or place saved for a widget that is gone doesn't count.
                 const widgets = [...Object.keys(defaultSettings.widgetSizes), 'mini-calendar',
                     ...['rssFeeds', 'iframeWidgets'].flatMap(key => listOf(a, key).map(w => w.id))];
-                const differs = (x, y, standard = {}) => widgets.some(w => x[w] && (!newerPage || !y[w]) && !same(sorted(x[w]), sorted(standard[w])) &&
+                const differs = (x, y, standard = {}) => widgets.some(w => x[w] && (!newerPage || !y[w]) && (synced || !same(sorted(x[w]), sorted(standard[w]))) &&
                     !same(sorted(x[w]), sorted(y[w] || standard[w])));
                 return (has && differs(a.widgetSizes || {}, b.widgetSizes || {}, defaultSettings.widgetSizes)) ||
                     ((to.widgetPositions || !fromHere) && differs(a.positions || {}, b.positions || {}));
@@ -6139,7 +6159,7 @@
             if (has) {
                 const replaced = (x, y, keys) => keys.some(key => {
                     const value = (part) => sorted(part[key] === undefined ? defaultSettings[key] : part[key]);
-                    return !same(value(x), sorted(defaultSettings[key])) && !same(value(x), value(y));
+                    return ((synced && x[key] !== undefined) || !same(value(x), sorted(defaultSettings[key]))) && !same(value(x), value(y));
                 });
                 const named = ['activePage', 'firebaseConfig', 'widgetSizes', 'pages', 'customCss', ...SAVED_KEYS, ...PAGE_KEYS];
                 const [x, y] = [from.settings || {}, to.settings || {}];
@@ -6202,10 +6222,11 @@
             // Edits made elsewhere to an unchanged copy come in unasked. A question names them all
             // the same. The last sync says nothing about a dashboard page that wasn't open in it.
             // The built-in bookmarks are no reason to ask until they have been synced.
-            const local = { fromHere: true, everyPage: foreign, stock: !!base };
+            const synced = !!base && !foreign;
+            const local = { fromHere: true, everyPage: foreign, stock: !!base, synced };
             const gone = whatIsLost(mine, theirs, { ...local, newer: untouched, newerPage: untouched && base.page === openPage(theirs) });
             const lostHere = gone.length ? whatIsLost(mine, theirs, { ...local, stock: true }) : gone;
-            const lostThere = whatIsLost(theirs, mine, { fromHere: false });
+            const lostThere = whatIsLost(theirs, mine, { fromHere: false, synced });
             const backHere = wouldComeBack(record, itemsHere, itemsThere);
             const backThere = wouldComeBack(record, itemsThere, itemsHere);
             const nothingToAsk = !lostHere.length && !backHere.length;
@@ -6311,7 +6332,8 @@
             const text = document.getElementById('cloud-sync-text');
             const notice = document.getElementById('sync-notice');
 
-            if (state !== 'syncing') notice.classList.toggle('hidden', state !== 'waiting');
+            // A sync that failed changes nothing, so the line stays if it's there.
+            if (state !== 'syncing' && state !== 'failed') notice.classList.toggle('hidden', state !== 'waiting');
             if (state === 'waiting') {
                 notice.querySelector('p').textContent = message;
                 state = 'error';
@@ -6330,7 +6352,7 @@
             } else if (state === 'synced') {
                 if (dot) { dot.className = 'sync-dot'; }
                 if (text) text.textContent = message || 'Synced just now';
-            } else if (state === 'error') {
+            } else if (state === 'error' || state === 'failed') {
                 if (dot) { dot.className = 'sync-dot error'; }
                 if (text) text.textContent = message || 'Sync error';
             }
@@ -6442,7 +6464,8 @@
                     clearTimeout(cloudSyncState.retryTimer);
                     cloudSyncState.retry = null;
                     // The first account seen here owns what's here, synced or not.
-                    if (!readStored(CLOUD_RECORD_KEY)) saveCloudRecord({});
+                    const record = readStored(CLOUD_RECORD_KEY);
+                    if (!record || record.uid === uid) saveCloudRecord({ copy: !!plan.theirs });
                     if (plan.wait || (plan.question && !mayAsk())) {
                         updateCloudSyncUI('waiting', plan.foreign ? CLOUD_FOREIGN_TEXT : CLOUD_DIFFERENT_TEXT);
                         return;
@@ -6466,7 +6489,7 @@
                 }
             } catch (err) {
                 console.error('Cloud sync error:', err);
-                updateCloudSyncUI('error', why === 'pull' || why === 'signin' ? 'Pull failed' : 'Push failed');
+                updateCloudSyncUI('failed', why === 'pull' || why === 'signin' ? 'Pull failed' : 'Push failed');
                 // A pull or a sign-in is the person's to press again.
                 if (auto || why === 'push') {
                     const retry = () => {
@@ -6632,6 +6655,7 @@
             if (e.key === CLOUD_RECORD_KEY && cloudSyncState.user) {
                 const record = cloudRecord();
                 if (record.paused) updateCloudSyncUI('error', CLOUD_PAUSED_TEXT);
+                else if (record.held && (record.base || record.copy)) updateCloudSyncUI('waiting', CLOUD_DIFFERENT_TEXT);
                 else if (record.base && !record.sent) updateCloudSyncUI('synced');
             }
         });
@@ -6768,14 +6792,18 @@
             const mine = localCloudCopy(true);
             const lost = whatIsLost(mine, { settings: freeDefaults, shortcuts: mine.shortcuts, widgetPositions: {} }, { fromHere: true, everyPage: true });
             if (!lost.includes('saved keys') && !same(settings.firebaseConfig, freeDefaults.firebaseConfig)) lost.push('saved keys');
-            const record = readStored(CLOUD_RECORD_KEY);
+            const signedIn = !!cloudSyncState.user;
+            const record = signedIn ? cloudRecord() : readStored(CLOUD_RECORD_KEY);
+            const hasCloudCopy = record && (record.base || record.copy);
             if (!confirm(['Reset to defaults?',
                 ...(lost.length ? ['OK removes or replaces these on this computer:\n' + lost.map(line => '\u2022 ' + line).join('\n')] : []),
-                'Your bookmarks, folders, tasks, and notes stay. ' + (record ? 'Your cloud copy stays as it is until you choose Push.' : 'This cannot be undone.'),
+                'Your bookmarks, folders, tasks, and notes stay. ' + (hasCloudCopy
+                    ? 'Your cloud copy stays as it is until you choose Push, but it has the feeds and layout of only one page. The rest cannot be undone.'
+                    : 'This cannot be undone.' + (signedIn ? ' If you don\'t have a cloud copy yet, this makes one from what\'s left.' : '')),
                 'Cancel changes nothing.'].join('\n\n'))) return;
             settings = freeDefaults;
             storeSettings();
-            if (record) localStorage.setItem(CLOUD_RECORD_KEY, JSON.stringify({ ...record, held: true }));
+            if (record) localStorage.setItem(CLOUD_RECORD_KEY, JSON.stringify({ ...(readStored(CLOUD_RECORD_KEY) || record), held: true }));
             localStorage.removeItem('dashboard-widget-grid-v2');
             (settings.pages || []).forEach(p => localStorage.removeItem('dashboard-page-' + p.id));
             window.location.reload();
@@ -11595,7 +11623,7 @@
             document.getElementById('sync-notice-push').addEventListener('click', () => syncToCloud('push', performance.now()));
             document.getElementById('cloud-pull-btn').addEventListener('click', () => syncToCloud('pull', performance.now()));
             document.getElementById('sync-notice-pull').addEventListener('click', () => syncToCloud('pull', performance.now()));
-            document.getElementById('sync-notice-close').addEventListener('click', () => {
+            document.getElementById('sync-notice-pause').addEventListener('click', () => {
                 saveCloudRecord({ paused: true });
                 updateCloudSyncUI('error', CLOUD_PAUSED_TEXT);
             });
@@ -12093,8 +12121,15 @@
                     console.warn('Service worker registration failed:', err);
                 });
             });
-            // Changing tabs may have put an old version out of sight, where it can reload.
-            document.addEventListener('visibilitychange', () => navigator.serviceWorker.controller?.postMessage('tabs changed'));
+            // sw.js reloads the tabs that hold an old version once they've been out of sight
+            // for a while, and has no timer of its own. It answers when none are left.
+            const watchOldTabs = () => navigator.serviceWorker.controller?.postMessage('tabs');
+            const watching = setInterval(watchOldTabs, 60000);
+            document.addEventListener('visibilitychange', watchOldTabs);
+            navigator.serviceWorker.addEventListener('message', () => {
+                clearInterval(watching);
+                document.removeEventListener('visibilitychange', watchOldTabs);
+            });
         }
     </script>
 </body>
