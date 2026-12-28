@@ -14,10 +14,11 @@
  *     data is never served stale.
  *
  * Bump CACHE_VERSION whenever the precached shell changes so old caches are
- * purged on activate.
+ * purged on activate. A bump also reloads the tabs that were open before it,
+ * since an old page saves over what a new one saved: see reloadOldTabs().
  */
 
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const SHELL_CACHE = 'mykk-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'mykk-runtime-' + CACHE_VERSION;
 
@@ -48,16 +49,60 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
-    event.waitUntil(
-        caches.keys()
-            .then((keys) => Promise.all(
-                keys
-                    .filter((key) => key !== SHELL_CACHE && key !== RUNTIME_CACHE)
-                    .map((key) => caches.delete(key))
-            ))
-            .then(() => self.clients.claim())
-    );
+    event.waitUntil((async () => {
+        const old = (await caches.keys()).filter((key) => key !== SHELL_CACHE && key !== RUNTIME_CACHE);
+        await Promise.all(old.map((key) => caches.delete(key)));
+        await self.clients.claim();
+        // No older shell means a first visit, with nothing to replace.
+        if (!old.some((key) => key.startsWith('mykk-shell-'))) return;
+        const tabs = await self.clients.matchAll({ type: 'window' });
+        await saveOldTabs({ checked: Date.now(), hiddenSince: Object.fromEntries(tabs.map((tab) => [tab.id, Date.now()])) });
+    })());
 });
+
+// Tabs that opened before this version, and since when each is known to be out of
+// sight. Kept in the cache, because the browser stops an idle worker and everything
+// it holds.
+const OLD_TABS = './old-tabs';
+const HIDDEN_FOR = 5 * 60 * 1000;
+const UNWATCHED = 2.5 * 60 * 1000;
+
+async function saveOldTabs(state) {
+    await (await caches.open(SHELL_CACHE)).put(OLD_TABS, new Response(JSON.stringify(state)));
+}
+
+// Reload each old tab that has been out of sight for five minutes. It may hold a
+// half-filled form, which this worker can't see, and a person who only went to copy
+// something is back sooner. Says whether any are left.
+async function reloadOldTabs() {
+    const cache = await caches.open(SHELL_CACHE);
+    const saved = await cache.match(OLD_TABS);
+    if (!saved) return false;
+    const { checked, hiddenSince } = await saved.json();
+    const now = Date.now();
+    const left = {};
+    for (const [id, since] of Object.entries(hiddenSince)) {
+        const tab = await self.clients.get(id);
+        if (!tab) continue; // closed, or reloaded by the person
+        // After a gap in the messages, nobody knows where the person was.
+        if (tab.visibilityState !== 'hidden' || now - checked > UNWATCHED) left[id] = now;
+        else if (now - since < HIDDEN_FOR) left[id] = since;
+        else tab.navigate(tab.url).catch(() => {}); // not awaited: it needs this worker to be active
+    }
+    if (Object.keys(left).length) {
+        await saveOldTabs({ checked: now, hiddenSince: left });
+        return true;
+    }
+    await cache.delete(OLD_TABS);
+    return false;
+}
+
+// Pages of this version send a message every minute, and when they come into view or
+// go out of it, which can be a moment before the next tab counts as visible.
+self.addEventListener('message', (event) => event.waitUntil((async () => {
+    await new Promise((resolve) => { setTimeout(resolve, 1000); });
+    if (!await reloadOldTabs()) event.source.postMessage('no old tabs');
+})()));
 
 // Serve from cache immediately, refresh the cache in the background.
 function staleWhileRevalidate(event, cacheName) {

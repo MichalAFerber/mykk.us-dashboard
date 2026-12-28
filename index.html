@@ -1350,6 +1350,90 @@
             background: transparent;
         }
 
+        /* The card has a fixed height above 900px: scroll the rest, and say that there is more */
+        @media (min-width: 901px) {
+            .shortcuts-grid {
+                align-self: stretch;
+                margin-bottom: 26px; /* the add button and the arrow sit here, not on a bookmark or the scroll bar */
+                overflow-y: auto;
+                scroll-padding: 4px; /* room for the focus ring */
+                scrollbar-width: thin;
+                scrollbar-color: rgba(128, 128, 128, 0.6) transparent;
+            }
+        }
+        .shortcuts-more {
+            position: absolute;
+            bottom: 6px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 32px;
+            height: 24px;
+            background: #667eea;
+            border: none;
+            border-radius: 12px;
+            color: white;
+            cursor: pointer;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 5;
+        }
+        .shortcuts-section.has-more .shortcuts-more {
+            display: flex;
+        }
+
+        /* Lapsed Pro notice */
+        .pro-notice {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 16px;
+            margin: 20px 20px 0;
+            padding: 12px 16px;
+            font-size: 0.9rem;
+        }
+        .pro-notice p {
+            flex: 1 1 240px;
+        }
+        .pro-notice a {
+            text-decoration: none;
+            white-space: nowrap;
+        }
+        .pro-notice-close {
+            background: none;
+            border: none;
+            color: var(--text-primary);
+            cursor: pointer;
+            font-size: 1.25rem;
+            padding: 4px 8px;
+        }
+
+        /* This computer and the cloud copy differ. Over the page, so that nothing moves
+           under somebody's pointer. */
+        .sync-notice {
+            position: fixed;
+            bottom: 16px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: max-content;
+            max-width: calc(100% - 32px);
+            margin: 0;
+            background: var(--modal-bg);
+            z-index: 900;
+        }
+        /* Room below the page, so that the last widget scrolls clear of it */
+        .sync-notice:not(.hidden) ~ .dashboard {
+            margin-bottom: 100px;
+        }
+        @media (max-width: 900px) {
+            .sync-notice:not(.hidden) ~ .dashboard {
+                margin-bottom: 220px;
+            }
+        }
+        body.theme-light .sync-notice .weather-setup-btn {
+            background: rgba(0, 0, 0, 0.08);
+        }
+
         /* Add shortcut FAB (bottom-right of shortcuts widget) */
         .add-shortcut-fab {
             position: absolute;
@@ -1872,6 +1956,27 @@
             background: rgba(102, 126, 234, 0.5);
             font-weight: 600;
             border-radius: 50%;
+        }
+
+        /* The card has a fixed height above 900px, so size each day to fit every week in it */
+        @media (min-width: 901px) {
+            .mini-calendar {
+                flex: 1;
+                min-height: 0;
+                display: flex;
+                flex-direction: column;
+                overflow-y: auto;
+            }
+            .mini-calendar-grid {
+                flex: 1;
+                min-height: calc(24px + var(--weeks, 6) * 18px);
+                container-type: size;
+                grid-template-rows: 22px repeat(var(--weeks, 6), 1fr);
+            }
+            .mini-calendar-day {
+                place-self: center;
+                width: min(100cqw / 7 - 2px, (100cqh - 22px) / var(--weeks, 6) - 2px);
+            }
         }
 
         /* (calendar-container removed — using iframe-widget styles) */
@@ -4122,7 +4227,7 @@
             {
                 "@type": "Offer",
                 "name": "Pro",
-                "price": "12",
+                "price": "3",
                 "priceCurrency": "USD",
                 "billingIncrement": "P1Y"
             }
@@ -4195,10 +4300,10 @@
             <li>Export and import settings as JSON</li>
             <li>Works 100% offline with localStorage</li>
             <li>Drag-and-drop widget layout on a 12-column CSS grid</li>
-            <li>Bookmark folders with collapsible groups</li>
         </ul>
         <h2>Pro Features</h2>
         <ul>
+            <li>Bookmark folders with collapsible groups</li>
             <li>Live weather and interactive radar map with Rain, Clouds, Temperature, and Wind layers</li>
             <li>Stock quotes via Yahoo Finance with optional Marketstack API</li>
             <li>RSS feed reader</li>
@@ -4248,6 +4353,21 @@
 
     <!-- Screen reader live region for status announcements -->
     <div id="sr-announce" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+    <!-- Shown when Pro stops being active in a browser that had it -->
+    <div class="pro-notice glass-card hidden" id="pro-notice" role="status">
+        <p>MyKK Pro isn't active in this browser, so your Pro widgets are hidden. Your settings are unchanged.</p>
+        <a class="weather-setup-btn" href="https://account.tgwab.us/dashboard" target="_blank" rel="noopener">Check subscription</a>
+        <button class="pro-notice-close" id="pro-notice-close" aria-label="Dismiss">×</button>
+    </div>
+
+    <!-- Shown when a change here can't be synced without replacing something -->
+    <div class="pro-notice sync-notice glass-card hidden" id="sync-notice" role="status">
+        <p></p>
+        <button class="weather-setup-btn" id="sync-notice-push">Push to Cloud</button>
+        <button class="weather-setup-btn" id="sync-notice-pull">Pull from Cloud</button>
+        <button class="weather-setup-btn" id="sync-notice-pause">Pause sync</button>
+    </div>
 
     <main class="dashboard" id="main-dashboard" role="main" style="visibility:hidden;">
         <!-- Dashboard Page Tabs -->
@@ -4382,6 +4502,9 @@
                 <div class="shortcuts-grid" id="shortcuts-grid">
                     <!-- Shortcuts populated by JS -->
                 </div>
+                <button class="shortcuts-more" id="shortcuts-more" aria-label="Show more bookmarks">
+                    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 9l6 6 6-6"></path></svg>
+                </button>
             </div>
         </div>
 
@@ -4579,7 +4702,7 @@
                                 <svg viewBox="0 0 24 24" width="18" height="18"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 01-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>
                                 Sign in with Google
                             </button>
-                            <p class="settings-help" style="margin-top: 12px;">Signing in is optional. The dashboard works great without it. The benefit of signing in is that your settings automatically follow you across all devices logged into your account. You can also use Export and Import in the Data section below to manually transfer settings between devices.</p>
+                            <p class="settings-help" style="margin-top: 12px;">Signing in is optional. The dashboard works great without it. While you're signed in, changes you make here are saved to your cloud copy. To get them on another computer, sign in there and press Pull from Cloud. Notes, tasks, folders, and the layouts of your other pages don't sync. You can also use Export and Import in the Data section below to manually transfer settings between devices.</p>
                         </div>
                         <div class="cloud-sync-signed-in hidden" id="cloud-signed-in">
                             <div class="cloud-user-info">
@@ -5678,9 +5801,18 @@
             { id: 6, name: 'Reddit', url: 'https://reddit.com' }
         ];
 
-        let settings = { ...defaultSettings };
+        // A fresh copy each time. Sharing the lists and sizes would let a change to
+        // the settings change the defaults too.
+        const copyDefaults = () => JSON.parse(JSON.stringify(defaultSettings));
+
+        // What each dashboard page keeps for itself, with its widget sizes and layout.
+        const PAGE_KEYS = ['showWeather', 'showMiniCalendar', 'showFavorites', 'showDate', 'showTime', 'showSearch',
+            'showGreeting', 'showQuotes', 'showFocus', 'showTodos', 'showStocks', 'showTwitter', 'showDonetick',
+            'iframeWidgets', 'rssFeeds', 'icsFeeds'];
+
+        let settings = copyDefaults();
         let shortcuts = [...defaultShortcuts];
-        let editingShortcutId = null;
+        let editingShortcut = null; // the bookmark as it was when its form opened
         let weatherData = null;
 
         // Mini calendar state
@@ -5717,9 +5849,9 @@
             const saved = localStorage.getItem('dashboard-settings');
             if (saved) {
                 const parsed = JSON.parse(saved);
-                settings = { ...defaultSettings, ...parsed };
+                settings = { ...copyDefaults(), ...parsed };
                 // Deep merge widgetSizes so new widgets get defaults
-                settings.widgetSizes = { ...defaultSettings.widgetSizes, ...(parsed.widgetSizes || {}) };
+                settings.widgetSizes = { ...copyDefaults().widgetSizes, ...(parsed.widgetSizes || {}) };
                 // Ensure iframeWidgets array exists
                 if (!Array.isArray(settings.iframeWidgets)) {
                     settings.iframeWidgets = [...defaultSettings.iframeWidgets];
@@ -5748,16 +5880,97 @@
                     settings.firebaseConfig = { ...defaultSettings.firebaseConfig };
                 }
             }
+            settingsLastStored = JSON.parse(JSON.stringify(settings));
             applySettings();
         }
 
-        function saveSettings() {
-            localStorage.setItem('dashboard-settings', JSON.stringify(settings));
-            // Auto-push to cloud if signed in (debounced)
-            if (cloudSyncState.user) {
-                clearTimeout(cloudSyncState.debounceTimer);
-                cloudSyncState.debounceTimer = setTimeout(() => syncToCloud(), 2000);
+        // The settings as this tab last read or wrote them. Null means the next
+        // save writes exactly what this tab holds (import, reset).
+        let settingsLastStored = null;
+
+        const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+        const readStored = (key) => JSON.parse(localStorage.getItem(key) || 'null');
+        const readStoredSettings = () => {
+            const stored = readStored('dashboard-settings');
+            return stored && { ...stored, activePage: stored.activePage || 'default' };
+        };
+
+        // `base` is what both tabs started from. Keep what each one changed. If both
+        // changed the same thing, this tab wins.
+        function mergeTabs(base, mine, theirs) {
+            if (same(mine, base)) return theirs;
+            if (same(theirs, base) || same(mine, theirs)) return mine;
+            const all = [base, mine, theirs];
+            if (all.every(v => Array.isArray(v) && v.every(item => item && item.id))) {
+                const find = (list, id) => list.find(item => item.id === id);
+                const untouched = (item) => same(item, find(base, item.id));
+                return mine.filter(item => find(theirs, item.id) || !untouched(item))
+                    .map(item => (untouched(item) && find(theirs, item.id)) || item)
+                    .concat(theirs.filter(item => !find(mine, item.id) && !untouched(item)));
             }
+            if (all.every(v => v && typeof v === 'object' && !Array.isArray(v))) {
+                return Object.fromEntries([...new Set([...Object.keys(mine), ...Object.keys(theirs)])]
+                    .map(key => [key, mergeTabs(base[key], mine[key], theirs[key])]).filter(([, value]) => value !== undefined));
+            }
+            return mine;
+        }
+
+        // The symbols are one line of text. Merge them as the list they are.
+        function mergeSymbols(base, mine, theirs) {
+            const [was, here, there] = [base, mine, theirs].map(text => String(text || '').split(',').map(s => s.trim()).filter(Boolean));
+            return [...here.filter(s => there.includes(s) || !was.includes(s)), ...there.filter(s => !here.includes(s) && !was.includes(s))].join(',');
+        }
+
+        // Another tab may have saved since this one did, so keep what it changed.
+        function keepOtherTabsSettings() {
+            const stored = readStoredSettings();
+            if (!stored || !settingsLastStored) return;
+            const isOwn = (key) => [...PAGE_KEYS, 'widgetSizes', 'activePage'].includes(key);
+            const openHere = (settingsLastStored.pages || []).find(p => p.id === settings.activePage);
+            let deleted = !!openHere && Array.isArray(stored.pages) && !stored.pages.some(p => p.id === openHere.id);
+            if (deleted && !Object.keys(settings).some(key => isOwn(key) && !same(settings[key], settingsLastStored[key]))) {
+                // The page open here is gone, so go where the other tab is.
+                Object.keys(stored).filter(isOwn).forEach(key => { settings[key] = settingsLastStored[key] = stored[key]; });
+                deleted = false;
+                setTimeout(showOpenPage);
+            } else if (stored.activePage !== settings.activePage) {
+                // It has another dashboard page open, and that page is saved under its
+                // own key. So is this page, with anything another tab changed on it.
+                Object.keys(stored).filter(isOwn).forEach(key => delete stored[key]);
+                const page = readStored('dashboard-page-' + settings.activePage);
+                if (page) {
+                    Object.assign(stored, page.widgetVisibility,
+                        { widgetSizes: { ...copyDefaults().widgetSizes, ...page.widgetSizes } });
+                    localStorage.setItem('dashboard-widget-grid-v2', JSON.stringify(page.widgetPositions || {}));
+                }
+            }
+            for (const key of Object.keys(stored)) {
+                const [base, mine] = [settingsLastStored[key], settings[key]];
+                const bothChanged = !same(mine, base) && !same(stored[key], base);
+                settings[key] = key === 'stockSymbols' && bothChanged ? mergeSymbols(base, mine, stored[key]) : mergeTabs(base, mine, stored[key]);
+            }
+            // It was deleted there and changed here, so it stays.
+            if (deleted) settings.pages.push(openHere);
+        }
+
+        function storeSettings() {
+            const json = JSON.stringify(settings);
+            localStorage.setItem('dashboard-settings', json);
+            settingsLastStored = JSON.parse(json);
+            if ((settings.pages || []).length > 1) savePageState(settings.activePage);
+        }
+
+        function saveSettings() {
+            keepOtherTabsSettings();
+            storeSettings();
+            pushSoon();
+        }
+
+        // Auto-push to cloud if signed in (debounced)
+        function pushSoon(why = 'edit') {
+            if (!cloudSyncState.user) return;
+            clearTimeout(cloudSyncState.debounceTimer);
+            cloudSyncState.debounceTimer = setTimeout(() => syncToCloud(why), 2000);
         }
 
         // ============ Cloud Sync (Firebase) ============
@@ -5767,8 +5980,307 @@
             db: null,
             user: null,
             debounceTimer: null,
+            retry: null,
+            retryTimer: null,
+            retryWait: 30000,
+            signingIn: false,
             initialized: false
         };
+
+        // ---- Nothing is replaced unless the person chose it ----
+        //
+        // The cloud holds one copy, and pushing or pulling replaces a whole copy.
+        // So this browser remembers the copy it last pushed or pulled: a fingerprint,
+        // and what was in it. When both sides have changed since, the page works out
+        // what each choice would lose, and asks only if that is something.
+        const CLOUD_RECORD_KEY = 'dashboard-cloud-sync';
+        const CLOUD_FIELDS = ['settings', 'shortcuts', 'widgetPositions', 'lastModified', 'version'];
+        const CLOUD_DIFFERENT_TEXT = 'This computer and your cloud copy are different. Choose Push or Pull.';
+        const CLOUD_FOREIGN_TEXT = 'What\'s on this computer was last used with another account. Choose Push or Pull.';
+        const CLOUD_PAUSED_TEXT = 'Paused. ' + CLOUD_DIFFERENT_TEXT;
+        const CLOUD_CANCEL_TEXT = 'Cancel changes nothing and pauses sync until you choose Push or Pull in Settings.';
+
+        // uid: the account signed in. base: the copy last pushed or pulled. sent: a copy
+        // whose push had no answer yet. owner: the account this computer's copy was last
+        // used with, which outlives signing in to another one. copy: it has a cloud copy. held: everything here was
+        // reset, so nothing goes to the cloud until the person says so.
+        function cloudRecord() {
+            const uid = cloudSyncState.user.uid;
+            let saved = null;
+            try { saved = JSON.parse(localStorage.getItem(CLOUD_RECORD_KEY)); } catch (e) { /* start over */ }
+            if (saved && saved.uid === uid) return saved;
+            return { uid, owner: (saved && saved.owner) || uid };
+        }
+
+        function saveCloudRecord(changes) {
+            localStorage.setItem(CLOUD_RECORD_KEY, JSON.stringify({ ...cloudRecord(), ...changes }));
+        }
+
+        const unsavedSettings = () => settingsSnapshot !== null && JSON.stringify(settings) !== settingsSnapshot;
+
+        // `live` counts changes not yet saved in an open Settings page, which a pull replaces.
+        function localCloudCopy(live = false) {
+            // From storage, since another tab may have saved after this one last did.
+            const stored = (key, held) => JSON.parse(localStorage.getItem(key)) || held;
+            return JSON.parse(JSON.stringify({
+                settings: live && unsavedSettings() ? settings : stored('dashboard-settings', settings),
+                shortcuts: stored('dashboard-shortcuts', shortcuts),
+                widgetPositions: stored('dashboard-widget-grid-v2', {})
+            }));
+        }
+
+        // A field of the wrong kind counts as missing, and a missing one leaves what's here.
+        function readCloudCopy(data) {
+            const isMap = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+            return {
+                settings: isMap(data.settings) ? data.settings : null,
+                shortcuts: Array.isArray(data.shortcuts) ? data.shortcuts.filter(isMap) : null,
+                widgetPositions: isMap(data.widgetPositions) ? data.widgetPositions : null
+            };
+        }
+
+        // Firestore returns map keys in its own order.
+        const sorted = (v) => Array.isArray(v) ? v.map(sorted)
+            : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v;
+
+        // Left out of the comparison: which page is open, this browser's Firebase
+        // config (a pull keeps it), and anything still at its default, so that a
+        // new setting in a later version doesn't look like a change.
+        function cloudFingerprint(copy) {
+            const changed = (values, defaults) => Object.fromEntries(
+                Object.entries(values || {}).filter(([key, value]) => !same(value, defaults[key])));
+            const { activePage, firebaseConfig, widgetSizes, ...rest } = copy.settings || {};
+            const defaults = sorted(defaultSettings);
+            const text = JSON.stringify(sorted({
+                settings: changed(sorted(rest), defaults),
+                widgetSizes: changed(sorted(widgetSizes), defaults.widgetSizes),
+                shortcuts: copy.shortcuts || [],
+                widgetPositions: copy.widgetPositions || {}
+            }));
+            // cyrb53: this tells two copies apart; it isn't for security.
+            let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+            for (let i = 0; i < text.length; i++) {
+                const ch = text.charCodeAt(i);
+                h1 = Math.imul(h1 ^ ch, 2654435761);
+                h2 = Math.imul(h2 ^ ch, 1597334677);
+            }
+            h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+            h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+            return text.length + '-' + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+        }
+
+        // ---- What a choice would lose ----
+
+        const openPage = (copy) => (copy.settings || {}).activePage || 'default';
+
+        // What a copy has for one dashboard page. The cloud holds the open page only;
+        // this computer keeps its other pages in its own storage.
+        function pagePart(copy, id, isHere) {
+            if (openPage(copy) === id) return { ...copy.settings, positions: copy.widgetPositions || {} };
+            const kept = isHere && readStored('dashboard-page-' + id);
+            return kept ? { ...kept.widgetVisibility, widgetSizes: kept.widgetSizes, positions: kept.widgetPositions || {} } : {};
+        }
+
+        const PAGE_LISTS = { rssFeeds: 'RSS feed', icsFeeds: 'calendar feed', iframeWidgets: 'iFrame widget' };
+        const listOf = (part, key) => Array.isArray(part[key]) ? part[key] : [];
+        const pagesOf = (copy) => Array.isArray((copy.settings || {}).pages) ? copy.settings.pages : defaultSettings.pages;
+        const plural = (n, what) => n + ' ' + what + (n === 1 ? '' : 's');
+
+        function namedItems(items, what) {
+            const names = items.slice(0, 3).map(i => String(i.name || i.url || '?').slice(0, 40));
+            return plural(items.length, what) + ': ' + names.join(', ') + (items.length > 3 ? ', and ' + (items.length - 3) + ' more' : '');
+        }
+
+        const plainBookmark = ({ id, ...rest }) => JSON.stringify(sorted(Object.fromEntries(
+            Object.entries(rest).filter(([key, value]) => value && !(key === 'target' && value === '_self')))));
+        const stockBookmarks = new Set(defaultShortcuts.map(plainBookmark));
+        const SAVED_KEYS = ['weatherApiKey', 'marketstackApiKey', 'donetickApiToken'];
+
+        // Everything `from` has and `to` doesn't, in words, newest first. `newer` means that
+        // `to` grew out of `from`, so a changed thing is an edit and only a missing one is a
+        // loss; `newerPage` says the same of what belongs to a dashboard page. `everyPage`
+        // looks at them all, not only the one the cloud copy has open. `stock` counts the
+        // built-in bookmarks even if they are all that would go. `base` is the last sync, if both
+        // grew out of it: what was set then and has its default value now was put back to it.
+        function whatIsLost(from, to, { fromHere, newer = false, newerPage = newer, everyPage = false, stock = true, base = null }) {
+            const lines = [];
+            const lose = (items, what) => { if (items.length) lines.push(namedItems(items, what)); };
+            const lacks = (list, edited) => (item) => {
+                const match = list.find(t => t.id === item.id);
+                return !match || (!edited && !same(sorted(match), sorted(item)));
+            };
+
+            // Does what both lists have come in the same order?
+            const sameOrder = (list, other) => {
+                const [mine, theirs] = [new Set(list), new Set(other)];
+                return same(list.filter(s => theirs.has(s)), other.filter(s => mine.has(s)));
+            };
+            const idsOf = (list) => list.map(item => item.id);
+            // A record from an older version doesn't say what was set, so anything may have been.
+            const wasSet = (name) => !!base && (!base.set || base.set.includes(name));
+            // The last sync knows only the page open in it. For another page, a push takes
+            // the other computer's value to be the newer one.
+            const wasSetOnPage = (name) => !!base && !everyPage && (base.page === ids[0] ? wasSet(name) : !fromHere);
+            // An order that is still the one of the last sync was not changed on this side.
+            const kept = (list, prefix) => !!base && sameOrder(list, Object.keys(base.items || {})
+                .filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length)));
+
+            const [mine, theirs] = [from.shortcuts || [], to.shortcuts || []];
+            const [plainMine, plainTheirs] = [mine.map(plainBookmark), theirs.map(plainBookmark)];
+            if (to.shortcuts) {
+                const left = plainTheirs.slice();
+                const isStock = (s) => stockBookmarks.has(plainBookmark(s));
+                const gone = mine.filter((s, n) => {
+                    if (newer) return !theirs.some(t => t.url === s.url || t.name === s.name);
+                    const i = left.indexOf(plainMine[n]);
+                    if (i !== -1) left.splice(i, 1);
+                    return i === -1;
+                }).reverse();
+                const own = gone.filter(s => !isStock(s));
+                if (own.length || stock) lose([...own, ...gone.filter(isStock)], 'bookmark');
+            }
+            const ids = everyPage ? pagesOf(from).map(p => p.id) : [openPage(fromHere ? to : from)];
+            const parts = ids.map(id => [pagePart(from, id, fromHere), pagePart(to, id, !fromHere)]);
+            const has = to.settings || !fromHere;
+            if (has) {
+                for (const [key, what] of Object.entries(PAGE_LISTS)) {
+                    lose(parts.flatMap(([a, b]) => listOf(a, key).filter(lacks(listOf(b, key), newerPage))).reverse(), what);
+                }
+                lose(pagesOf(from).filter(lacks(pagesOf(to), newer)).reverse(), 'dashboard page');
+            }
+            if (to.shortcuts && !newer && !sameOrder(plainMine, plainTheirs)) lines.push('the order of the bookmarks');
+            if (has) {
+                for (const [key, what] of Object.entries(PAGE_LISTS)) {
+                    if (!newerPage && parts.some(([a, b], i) => !sameOrder(idsOf(listOf(a, key)), idsOf(listOf(b, key))) &&
+                        !(base && base.page === ids[i] && kept(idsOf(listOf(a, key)), ids[i] + ' ')))) lines.push(`the order of the ${what}s`);
+                }
+                if (!newer && !sameOrder(idsOf(pagesOf(from)), idsOf(pagesOf(to))) && !kept(idsOf(pagesOf(from)), 'page ')) lines.push('the order of the dashboard pages');
+            }
+            if (parts.some(([a, b]) => {
+                // A size or place saved for a widget that is gone doesn't count.
+                const widgets = [...Object.keys(defaultSettings.widgetSizes), 'mini-calendar',
+                    ...['rssFeeds', 'iframeWidgets'].flatMap(key => listOf(a, key).map(w => w.id))];
+                const differs = (x, y, standard = {}) => widgets.some(w => x[w] && (!newerPage || !y[w]) && (wasSetOnPage('size ' + w) || !same(sorted(x[w]), sorted(standard[w]))) &&
+                    !same(sorted(x[w]), sorted(y[w] || standard[w])));
+                return (has && differs(a.widgetSizes || {}, b.widgetSizes || {}, defaultSettings.widgetSizes)) ||
+                    ((to.widgetPositions || !fromHere) && differs(a.positions || {}, b.positions || {}));
+            })) lines.push('the widget layout');
+            if (has) {
+                const replaced = (x, y, keys, was = wasSet) => keys.some(key => {
+                    const value = (part) => sorted(part[key] === undefined ? defaultSettings[key] : part[key]);
+                    return ((was(key) && x[key] !== undefined) || !same(value(x), sorted(defaultSettings[key]))) && !same(value(x), value(y));
+                });
+                const named = ['activePage', 'firebaseConfig', 'widgetSizes', 'pages', 'customCss', ...SAVED_KEYS, ...PAGE_KEYS];
+                const [x, y] = [from.settings || {}, to.settings || {}];
+                if (!newer && replaced(x, y, ['customCss'])) lines.push('custom CSS');
+                if (!newer && replaced(x, y, SAVED_KEYS)) lines.push('saved keys');
+                if ((!newer && replaced(x, y, Object.keys(x).filter(key => !named.includes(key)))) ||
+                    (!newerPage && parts.some(([a, b]) => replaced(a, b, PAGE_KEYS.filter(key => !PAGE_LISTS[key]), wasSetOnPage)))) lines.push('other settings');
+            }
+            return lines;
+        }
+
+        // The things in a copy, so that one deleted on either side since the last sync
+        // doesn't come back unasked.
+        function itemsIn(copy, page = openPage(copy), isHere = false) {
+            const part = pagePart(copy, page, isHere);
+            return Object.fromEntries([
+                ...(copy.shortcuts || []).map(s => ['bookmark ' + s.url, s.name || s.url]),
+                ...pagesOf(copy).map(p => ['page ' + p.id, p.name]),
+                ...Object.keys(PAGE_LISTS).flatMap(key => listOf(part, key).map(f => [page + ' ' + f.id, f.name || f.url]))
+            ]);
+        }
+
+        // The names of the settings and widget sizes that differ from their defaults.
+        function valuesSet(copy) {
+            const names = (values, defaults) => Object.keys(values || {}).filter(key => !same(sorted(values[key]), sorted(defaults[key])));
+            const { widgetSizes, ...rest } = copy.settings || {};
+            return [...names(rest, defaultSettings), ...names(widgetSizes, defaultSettings.widgetSizes).map(w => 'size ' + w)];
+        }
+
+        function wouldComeBack(record, deletedFrom, stillIn) {
+            const known = (record.base || {}).items || {};
+            return Object.keys(known).filter(key => stillIn[key] !== undefined && deletedFrom[key] === undefined)
+                .map(key => known[key]);
+        }
+
+        // ---- What to do about it ----
+
+        // Returns { act: 'push', 'pull', or 'none' }, with a `question` if it needs a yes, or
+        // `wait` if only the person can start it. `why` is 'edit' (a save), 'load' (a page
+        // opened while signed in), 'signin', or the button pressed: 'push' or 'pull'.
+        function planSync(why, mine, theirs, record) {
+            const foreign = record.owner !== record.uid;
+            const pressed = why === 'push' || why === 'pull';
+            const count = plural(mine.shortcuts.length, 'bookmark');
+            const saveHere = 'What\'s on this computer was last used with another account. Save it to this account\'s cloud copy?\n\n' +
+                'OK gives this account the bookmarks, settings, and layout on this computer, with any keys saved in the settings.';
+            const ask = (...parts) => [...parts, CLOUD_CANCEL_TEXT].join('\n\n');
+            if (!theirs) {
+                if (why === 'pull') return { act: 'none', say: 'No cloud data yet' };
+                if (foreign) return { act: 'push', foreign, question: ask(saveHere, `This computer has ${count}.`) };
+                return why === 'signin' ? { act: 'none', say: 'No cloud data yet' } : { act: 'push' };
+            }
+            const [here, there] = [cloudFingerprint(mine), cloudFingerprint(theirs)];
+            if (here === there) return { act: 'same' };
+            if (record.held && !pressed) return { act: 'none', wait: true };
+
+            const { base } = record;
+            const isKnown = !foreign && !record.held && [base, record.sent].some(copy => copy && copy.print === there);
+            if ((why === 'pull' || why === 'signin') && nothingSavedHere()) return { act: 'pull' };
+            if (isKnown && why !== 'pull') return { act: 'push' };
+
+            const untouched = !!base && base.print === here;
+            const [itemsHere, itemsThere] = [itemsIn(mine, openPage(theirs), true), itemsIn(theirs)];
+            const counts = `This computer has ${count}; the cloud copy has ${(theirs.shortcuts || []).length}.`;
+            const list = (title, lines) => lines.length ? [title + '\n' + lines.map(line => '\u2022 ' + line).join('\n')] : [];
+
+            // Edits made elsewhere to an unchanged copy come in unasked. A question names them all
+            // the same. The last sync says nothing about a dashboard page that wasn't open in it.
+            // The built-in bookmarks are no reason to ask until they have been synced.
+            const since = foreign ? null : base;
+            const local = { fromHere: true, everyPage: foreign, stock: !!base, base: since };
+            const gone = whatIsLost(mine, theirs, { ...local, newer: untouched, newerPage: untouched && base.page === openPage(theirs) });
+            const lostHere = gone.length ? whatIsLost(mine, theirs, { ...local, stock: true }) : gone;
+            const lostThere = whatIsLost(theirs, mine, { fromHere: false, base: since });
+            const backHere = wouldComeBack(record, itemsHere, itemsThere);
+            const backThere = wouldComeBack(record, itemsThere, itemsHere);
+            const nothingToAsk = !lostHere.length && !backHere.length;
+            const pull = () => ({ act: 'pull', foreign, question: ask('Use your cloud copy on this computer?',
+                ...(foreign ? ['What\'s on this computer was last used with another account.'] : []), counts,
+                ...list('OK removes or replaces these on this computer:', lostHere),
+                ...list('You removed these here, and OK brings them back:', backHere)) });
+            const push = () => ({ act: 'push', foreign, question: ask(foreign ? saveHere : 'Replace your cloud copy with what\'s on this computer?', counts,
+                ...list('OK removes or replaces these in the cloud copy:', lostThere),
+                ...list('These were removed on another computer, and OK brings them back:', backThere)) });
+            const pushIsSafe = !foreign && !lostThere.length && !backThere.length;
+
+            if (why === 'pull' || why === 'signin') {
+                if (nothingToAsk) return { act: 'pull', foreign };
+                return why === 'signin' && pushIsSafe ? { act: 'push' } : pull();
+            }
+            if (pushIsSafe) return { act: 'push' };
+            if (why === 'push') return push();
+            // Both copies stay as they are, so there is nothing to ask yet.
+            return nothingToAsk ? { act: 'none', say: CLOUD_DIFFERENT_TEXT } : pull();
+        }
+
+        // Nobody has changed anything in this browser, so a pull has nothing to replace.
+        function nothingSavedHere() {
+            return ['dashboard-settings', 'dashboard-shortcuts', 'dashboard-widget-grid-v2']
+                .every(key => localStorage.getItem(key) === null);
+        }
+
+        // One push or pull at a time, in the order asked for.
+        let cloudQueue = Promise.resolve();
+        function cloudTask(task) {
+            // One that fails must not stop the ones after it.
+            cloudQueue = cloudQueue.then(task).catch(err => {
+                console.error('Cloud sync error:', err);
+                updateCloudSyncUI('error');
+            });
+            return cloudQueue;
+        }
 
         function initFirebase() {
             if (typeof firebase === 'undefined') return false;
@@ -5812,6 +6324,9 @@
         function handleAuthStateChange(user) {
             cloudSyncState.user = user;
             updateCloudSyncUI(user ? 'signed-in' : 'signed-out');
+            if (user && cloudRecord().paused) updateCloudSyncUI('error', CLOUD_PAUSED_TEXT);
+            // Send what a closed page, a failed push, or an import left unsent.
+            else if (user && !cloudSyncState.signingIn) syncToCloud('load');
 
             if (user) {
                 // Update settings panel
@@ -5831,7 +6346,14 @@
             const signedIn = document.getElementById('cloud-signed-in');
             const dot = document.querySelector('.sync-dot');
             const text = document.getElementById('cloud-sync-text');
+            const notice = document.getElementById('sync-notice');
 
+            // A sync that failed changes nothing, so the line stays if it's there.
+            if (state !== 'syncing' && state !== 'failed') notice.classList.toggle('hidden', state !== 'waiting');
+            if (state === 'waiting') {
+                notice.querySelector('p').textContent = message;
+                state = 'error';
+            }
             if (state === 'signed-in') {
                 signedOut.classList.add('hidden');
                 signedIn.classList.remove('hidden');
@@ -5846,7 +6368,7 @@
             } else if (state === 'synced') {
                 if (dot) { dot.className = 'sync-dot'; }
                 if (text) text.textContent = message || 'Synced just now';
-            } else if (state === 'error') {
+            } else if (state === 'error' || state === 'failed') {
                 if (dot) { dot.className = 'sync-dot error'; }
                 if (text) text.textContent = message || 'Sync error';
             }
@@ -5861,11 +6383,16 @@
             }
             try {
                 const provider = new firebase.auth.GoogleAuthProvider();
-                await cloudSyncState.auth.signInWithPopup(provider);
+                cloudSyncState.signingIn = true;
+                const result = await cloudSyncState.auth.signInWithPopup(provider);
+                cloudSyncState.user = result.user;
+                await syncToCloud('signin', performance.now());
             } catch (err) {
                 if (err.code === 'auth/popup-closed-by-user') return;
                 console.error('Sign-in error:', err);
                 alert('Sign-in failed: ' + err.message);
+            } finally {
+                cloudSyncState.signingIn = false;
             }
         }
 
@@ -5878,74 +6405,159 @@
             }
         }
 
-        async function syncToCloud() {
+        // A question opens only in answer to a button, and only if the person hasn't typed
+        // since pressing it: a space or Enter meant for the page would press OK.
+        let lastKeyAt = 0;
+        window.addEventListener('keydown', () => { lastKeyAt = performance.now(); }, true);
+
+        function syncToCloud(why = 'edit', pressedAt = null) {
+            return cloudTask(() => syncWithCloud(why, () => pressedAt !== null && lastKeyAt <= pressedAt));
+        }
+
+        // A request that never gets an answer must not hold up the ones after it.
+        const CLOUD_ANSWER_MS = 20000;
+        async function cloudTransaction(work) {
+            let late = false;
+            let timer;
+            const timeout = new Promise((_, reject) => {
+                timer = setTimeout(() => { late = true; reject(new Error('No answer from the cloud')); }, CLOUD_ANSWER_MS);
+            });
+            const run = cloudSyncState.db.runTransaction((tx) => {
+                if (late) throw new Error('Too late');
+                return work(tx);
+            });
+            run.catch(() => {}); // it may fail after the timeout did
+            try { return await Promise.race([run, timeout]); } finally { clearTimeout(timer); }
+        }
+
+        async function syncWithCloud(why, mayAsk) {
             if (!cloudSyncState.db || !cloudSyncState.user) return;
+            const uid = cloudSyncState.user.uid;
+            const auto = why === 'edit' || why === 'load';
+            if (auto && cloudRecord().paused) return updateCloudSyncUI('error', CLOUD_PAUSED_TEXT);
+            const here = cloudFingerprint(localCloudCopy());
+            if (why === 'load') {
+                const { base } = cloudRecord();
+                if (base && base.print === here) return;
+                saveCloudRecord({}); // from now on, this account owns what's here
+            }
+            // A question would come between the person and an unsaved change in Settings.
+            if (auto && unsavedSettings()) return pushSoon(why);
+
+            const docRef = cloudSyncState.db.collection('users').doc(uid);
+            let agreed = null;
             try {
-                updateCloudSyncUI('syncing');
-                const data = {
-                    settings: settings,
-                    shortcuts: shortcuts,
-                    widgetPositions: JSON.parse(localStorage.getItem('dashboard-widget-grid-v2') || '{}'),
-                    lastModified: firebase.firestore.FieldValue.serverTimestamp(),
-                    version: '5.1'
-                };
-                await cloudSyncState.db
-                    .collection('users')
-                    .doc(cloudSyncState.user.uid)
-                    .set(data, { merge: true });
-                updateCloudSyncUI('synced', 'Synced just now');
+                updateCloudSyncUI('syncing', auto || why === 'push' ? undefined : 'Pulling...');
+                for (;;) {
+                    // In a transaction, so that another computer's push can't land
+                    // between the look and the write.
+                    const plan = await cloudTransaction(async (tx) => {
+                        const snap = await tx.get(docRef);
+                        const mine = localCloudCopy(!auto && why !== 'push');
+                        const theirs = snap.exists ? readCloudCopy(snap.data()) : null;
+                        const record = cloudRecord();
+                        const next = planSync(why, mine, theirs, record);
+                        next.held = record.held;
+                        const copy = next.act === 'pull' ? theirs : mine;
+                        next.theirs = theirs;
+                        next.synced = { print: cloudFingerprint(copy), items: itemsIn(copy), page: openPage(copy), set: valuesSet(copy) };
+                        // A yes covers what the question described, and nothing newer.
+                        next.about = JSON.stringify([next.question, mine, theirs]);
+                        if (next.about === agreed) next.question = null;
+                        if (next.question || next.act !== 'push') return next;
+                        saveCloudRecord({ sent: next.synced });
+                        // mergeFields replaces each field whole, so a removed widget
+                        // doesn't live on in the cloud.
+                        tx.set(docRef, {
+                            ...mine,
+                            lastModified: firebase.firestore.FieldValue.serverTimestamp(),
+                            version: '5.1'
+                        }, { mergeFields: CLOUD_FIELDS });
+                        return next;
+                    });
+                    if (!cloudSyncState.user || cloudSyncState.user.uid !== uid) return;
+                    cloudSyncState.retryWait = 30000;
+                    clearTimeout(cloudSyncState.retryTimer);
+                    cloudSyncState.retry = null;
+                    // The first account seen here owns what's here, synced or not.
+                    const record = readStored(CLOUD_RECORD_KEY);
+                    if (!record || record.uid === uid) saveCloudRecord({ copy: !!plan.theirs });
+                    if (plan.wait || (plan.question && !mayAsk())) {
+                        updateCloudSyncUI('waiting', plan.foreign ? CLOUD_FOREIGN_TEXT : CLOUD_DIFFERENT_TEXT);
+                        return;
+                    }
+                    if (plan.question) {
+                        if (confirm(plan.question)) { agreed = plan.about; continue; }
+                        saveCloudRecord({ paused: true });
+                        updateCloudSyncUI('error', CLOUD_PAUSED_TEXT);
+                        return;
+                    }
+                    if (plan.act === 'none') {
+                        updateCloudSyncUI('signed-in', plan.say);
+                        return;
+                    }
+                    if (plan.act === 'pull') takeCloudCopy(plan.theirs, plan.foreign);
+                    // A Reset in another tab may have come since, and still holds.
+                    const held = plan.held ? undefined : cloudRecord().held;
+                    saveCloudRecord({ base: plan.synced, sent: undefined, paused: false, held, owner: uid });
+                    updateCloudSyncUI('synced', plan.act === 'pull' ? 'Pulled from cloud' : 'Synced just now');
+                    return;
+                }
             } catch (err) {
-                console.error('Cloud push error:', err);
-                updateCloudSyncUI('error', 'Push failed');
+                console.error('Cloud sync error:', err);
+                updateCloudSyncUI('failed', why === 'pull' || why === 'signin' ? 'Pull failed' : 'Push failed');
+                // A pull or a sign-in is the person's to press again.
+                if (auto || why === 'push') {
+                    const retry = () => {
+                        clearTimeout(cloudSyncState.retryTimer);
+                        cloudSyncState.retry = null;
+                        syncToCloud(why);
+                    };
+                    clearTimeout(cloudSyncState.retryTimer);
+                    cloudSyncState.retry = retry;
+                    cloudSyncState.retryTimer = setTimeout(retry, cloudSyncState.retryWait);
+                    cloudSyncState.retryWait = Math.min(cloudSyncState.retryWait * 2, 600000);
+                }
             }
         }
 
-        async function syncFromCloud() {
-            if (!cloudSyncState.db || !cloudSyncState.user) return;
-            try {
-                updateCloudSyncUI('syncing', 'Pulling...');
-                const docRef = cloudSyncState.db
-                    .collection('users')
-                    .doc(cloudSyncState.user.uid);
-                const snap = await docRef.get();
+        // No need to wait for the timer once the connection is back.
+        window.addEventListener('online', () => {
+            if (cloudSyncState.user && cloudSyncState.retry) cloudSyncState.retry();
+        });
 
-                if (snap.exists) {
-                    const data = snap.data();
-                    if (data.settings) {
-                        // Merge cloud settings with defaults (cloud wins)
-                        settings = { ...defaultSettings, ...data.settings };
-                        settings.widgetSizes = { ...defaultSettings.widgetSizes, ...(data.settings.widgetSizes || {}) };
-                        if (!Array.isArray(settings.iframeWidgets)) {
-                            settings.iframeWidgets = [...defaultSettings.iframeWidgets];
-                        }
-                        // Preserve local Firebase config (don't overwrite with cloud copy)
-                        const localConfig = JSON.parse(localStorage.getItem('dashboard-settings') || '{}').firebaseConfig;
-                        if (localConfig && localConfig.apiKey) {
-                            settings.firebaseConfig = localConfig;
-                        }
-                        localStorage.setItem('dashboard-settings', JSON.stringify(settings));
-                    }
-                    if (data.shortcuts) {
-                        shortcuts = data.shortcuts;
-                        localStorage.setItem('dashboard-shortcuts', JSON.stringify(shortcuts));
-                    }
-                    if (data.widgetPositions) {
-                        applyWidgetPositions(data.widgetPositions);
-                        localStorage.setItem('dashboard-widget-grid-v2', JSON.stringify(data.widgetPositions));
-                    } else if (data.sectionOrder) {
-                        // Legacy: old cloud data used section order
-                        requestAnimationFrame(() => freezeWidgetPositions());
-                    }
-                    applySettings();
-                    updateSettingsUI();
-                    updateCloudSyncUI('synced', 'Pulled from cloud');
-                } else {
-                    updateCloudSyncUI('synced', 'No cloud data yet');
-                }
-            } catch (err) {
-                console.error('Cloud pull error:', err);
-                updateCloudSyncUI('error', 'Pull failed');
+        // The page that is open now stays saved here, since the cloud copy may bring another one.
+        // Another person's pages don't: they would turn up in this account's dashboard.
+        function takeCloudCopy(data, foreign) {
+            keepOtherTabsSettings();
+            savePageState(settings.activePage);
+            if (foreign) Object.keys(localStorage).filter(key => key.startsWith('dashboard-page-')).forEach(key => localStorage.removeItem(key));
+            if (data.widgetPositions) {
+                localStorage.setItem('dashboard-widget-grid-v2', JSON.stringify(data.widgetPositions));
+                applyWidgetPositions(data.widgetPositions);
             }
+            if (data.settings) {
+                // Merge cloud settings with defaults (cloud wins)
+                const localConfig = settings.firebaseConfig;
+                settings = { ...copyDefaults(), ...data.settings };
+                settings.widgetSizes = { ...copyDefaults().widgetSizes, ...(data.settings.widgetSizes || {}) };
+                if (!Array.isArray(settings.iframeWidgets)) settings.iframeWidgets = [];
+                if (!Array.isArray(settings.pages)) settings.pages = copyDefaults().pages;
+                // Preserve local Firebase config (don't overwrite with cloud copy)
+                if (localConfig && localConfig.apiKey) settings.firebaseConfig = localConfig;
+                storeSettings();
+                // Settings is usually open here. Without this, Discard would
+                // bring back what the pull just replaced.
+                if (settingsSnapshot) settingsSnapshot = JSON.stringify(settings);
+            }
+            if (data.shortcuts) {
+                shortcuts = data.shortcuts;
+                localStorage.setItem('dashboard-shortcuts', JSON.stringify(shortcuts));
+            }
+            applySettings();
+            applyWidgetSizes();
+            renderPageTabs();
+            updateSettingsUI();
         }
 
         function loadShortcuts() {
@@ -5958,11 +6570,7 @@
 
         function saveShortcuts() {
             localStorage.setItem('dashboard-shortcuts', JSON.stringify(shortcuts));
-            // Auto-push to cloud if signed in (debounced)
-            if (cloudSyncState.user) {
-                clearTimeout(cloudSyncState.debounceTimer);
-                cloudSyncState.debounceTimer = setTimeout(() => syncToCloud(), 2000);
-            }
+            pushSoon();
         }
 
         // ============ Bookmark Folders ============
@@ -5977,10 +6585,7 @@
 
         function saveShortcutFolders() {
             localStorage.setItem('dashboard-shortcut-folders', JSON.stringify(shortcutFolders));
-            if (cloudSyncState.user) {
-                clearTimeout(cloudSyncState.debounceTimer);
-                cloudSyncState.debounceTimer = setTimeout(() => syncToCloud(), 2000);
-            }
+            pushSoon();
         }
 
         function addFolder(name) {
@@ -6046,6 +6651,51 @@
                 ).join('');
         }
 
+        // Each tab holds its own copy and saves all of it, so take in what another
+        // tab saved before this one saves again. A page restored by the Back button
+        // missed those events.
+        window.addEventListener('storage', (e) => {
+            if (e.key === 'dashboard-shortcuts') loadShortcuts();
+            if (e.key === 'dashboard-shortcut-folders') reloadShortcutFolders();
+            if (e.key === 'dashboard-todos') loadTodos();
+            if (e.key && e.key.startsWith('notepad')) reloadOpenNote();
+            // After a moment, so that a page change in the other tab is all there.
+            if (e.key === 'dashboard-widget-grid-v2') setTimeout(loadWidgetPositions, 300);
+            if (e.key === 'dashboard-settings') setTimeout(() => {
+                const stored = readStoredSettings();
+                if (stored && Array.isArray(stored.pages) && !stored.pages.some(p => p.id === settings.activePage) && !unsavedSettings()) takeStoredSettings();
+            }, 300);
+            // This browser now holds another account's copy, and this tab still has the old one.
+            const owner = (json) => (JSON.parse(json || 'null') || {}).owner;
+            if (e.key === CLOUD_RECORD_KEY && owner(e.oldValue) && owner(e.newValue) !== owner(e.oldValue)) takeStoredSettings();
+            if (e.key === CLOUD_RECORD_KEY && cloudSyncState.user) {
+                const record = cloudRecord();
+                if (record.paused) updateCloudSyncUI('error', CLOUD_PAUSED_TEXT);
+                else if (record.held && (record.base || record.copy)) updateCloudSyncUI('waiting', CLOUD_DIFFERENT_TEXT);
+                else if (record.base && !record.sent) updateCloudSyncUI('synced');
+            }
+        });
+        window.addEventListener('pageshow', (e) => {
+            if (!e.persisted) return;
+            loadShortcuts();
+            reloadShortcutFolders();
+            loadTodos();
+            reloadOpenNote();
+        });
+
+        function takeStoredSettings() {
+            loadSettings();
+            showOpenPage();
+            updateSettingsUI();
+            if (settingsSnapshot) settingsSnapshot = JSON.stringify(settings);
+        }
+
+        function reloadShortcutFolders() {
+            loadShortcutFolders();
+            renderShortcuts();
+            renderFolderManagement();
+        }
+
         // ============ Export/Import ============
         function exportSettings() {
             // Collect page data
@@ -6083,12 +6733,34 @@
             reader.onload = (e) => {
                 try {
                     const data = JSON.parse(e.target.result);
+                    if (!data || !(data.settings || Array.isArray(data.shortcuts))) throw new Error('Not a MyKK file');
+                    savePageState(settings.activePage); // the file may open another page
+                    const lost = nothingSavedHere() ? [] : whatIsLost(localCloudCopy(), readCloudCopy(data), { fromHere: true });
+                    const tasks = Array.isArray(data.todos) ? todos.filter(t => !data.todos.some(d => d && d.text === t.text)) : [];
+                    if (tasks.length) lost.push(namedItems(tasks.map(t => ({ name: t.text })), 'task'));
+                    const folders = Array.isArray(data.shortcutFolders) ? shortcutFolders.filter(f => !data.shortcutFolders.some(d => d && d.id === f.id)) : [];
+                    if (folders.length) lost.push(namedItems(folders, 'bookmark folder'));
+                    const pages = (settings.pages || []).filter(({ id }) => {
+                        const [mine, theirs] = [readStored('dashboard-page-' + id), (data.pageData || {})[id]];
+                        return mine && theirs && id !== openPage(data) && !same(sorted(mine), sorted(theirs));
+                    });
+                    if (pages.length) lost.push('the feeds, widgets, and layout on ' + namedItems(pages, 'other dashboard page'));
+                    if (lost.length && !confirm(['Import this file?', `OK removes or replaces these on this computer${cloudSyncState.user && !cloudRecord().paused && !cloudRecord().held ? ', and then in your cloud copy' : ''}:\n` +
+                        lost.map(line => '\u2022 ' + line).join('\n'), 'Cancel changes nothing.'].join('\n\n'))) return;
                     if (data.settings) {
-                        settings = { ...defaultSettings, ...data.settings };
+                        settings = { ...copyDefaults(), ...data.settings };
+                        settingsLastStored = null;
                         saveSettings();
                     }
                     if (data.shortcuts && Array.isArray(data.shortcuts)) {
-                        shortcuts = data.shortcuts;
+                        // Edit and delete find a bookmark by its number, so each needs its own.
+                        const used = new Set();
+                        let nextId = Math.max(0, ...data.shortcuts.map(s => Number(s && s.id) || 0)) + 1;
+                        shortcuts = data.shortcuts.filter(s => s && typeof s === 'object').map(s => {
+                            const id = Number.isSafeInteger(s.id) && !used.has(s.id) ? s.id : nextId++;
+                            used.add(id);
+                            return { ...s, id };
+                        });
                         saveShortcuts();
                     }
                     if (data.shortcutFolders && Array.isArray(data.shortcutFolders)) {
@@ -6110,6 +6782,7 @@
                             localStorage.setItem('dashboard-page-' + pageId, JSON.stringify(state));
                         });
                     }
+                    if (data.settings) savePageState(settings.activePage);
                     window.location.reload();
                 } catch (error) {
                     alert('Error importing settings: Invalid file format');
@@ -6119,8 +6792,7 @@
         }
 
         function resetToDefaults() {
-            if (!confirm('Reset all widgets and positions to defaults? This cannot be undone.')) return;
-            const freeDefaults = { ...defaultSettings };
+            const freeDefaults = copyDefaults();
             freeDefaults.showFocus = false;
             freeDefaults.showTodos = false;
             freeDefaults.showSounds = false;
@@ -6133,8 +6805,21 @@
             freeDefaults.icsFeeds = [];
             freeDefaults.pages = [{ id: 'default', name: 'Home' }];
             freeDefaults.activePage = 'default';
+            const mine = localCloudCopy(true);
+            const lost = whatIsLost(mine, { settings: freeDefaults, shortcuts: mine.shortcuts, widgetPositions: {} }, { fromHere: true, everyPage: true });
+            if (!lost.includes('saved keys') && !same(settings.firebaseConfig, freeDefaults.firebaseConfig)) lost.push('saved keys');
+            const signedIn = !!cloudSyncState.user;
+            const record = signedIn ? cloudRecord() : readStored(CLOUD_RECORD_KEY);
+            const hasCloudCopy = record && (record.base || record.copy);
+            if (!confirm(['Reset to defaults?',
+                ...(lost.length ? ['OK removes or replaces these on this computer:\n' + lost.map(line => '\u2022 ' + line).join('\n')] : []),
+                'Your bookmarks, folders, tasks, and notes stay. ' + (hasCloudCopy
+                    ? 'Your cloud copy stays as it is until you choose Push, but it has the feeds and layout of only one page. The rest cannot be undone.'
+                    : 'This cannot be undone.' + (signedIn && !record.paused && record.owner === record.uid ? ' If you don\'t have a cloud copy yet, this makes one from what\'s left.' : '')),
+                'Cancel changes nothing.'].join('\n\n'))) return;
             settings = freeDefaults;
-            saveSettings();
+            storeSettings();
+            if (record) localStorage.setItem(CLOUD_RECORD_KEY, JSON.stringify({ ...(readStored(CLOUD_RECORD_KEY) || record), held: true }));
             localStorage.removeItem('dashboard-widget-grid-v2');
             (settings.pages || []).forEach(p => localStorage.removeItem('dashboard-page-' + p.id));
             window.location.reload();
@@ -6268,6 +6953,7 @@
                 html += `<div class="mini-calendar-day other-month">${day}</div>`;
             }
 
+            grid.style.setProperty('--weeks', totalCells / 7);
             grid.innerHTML = html;
         }
 
@@ -6959,9 +7645,31 @@
             }
         }
 
+        // An imported bookmark may have no name. Show its site instead.
+        function shortcutName(shortcut) {
+            if (shortcut.name) return String(shortcut.name);
+            try { return new URL(shortcut.url).hostname || String(shortcut.url); } catch { return String(shortcut.url || '?'); }
+        }
+
+        function escapeAttr(str) {
+            return escapeHtml(String(str)).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        // The icon didn't load: try the fallback once, then show the first letter.
+        function shortcutIconFailed(img) {
+            const fallback = img.dataset.fallback;
+            if (fallback) {
+                delete img.dataset.fallback;
+                img.src = fallback;
+            } else {
+                img.parentElement.textContent = img.dataset.initial;
+            }
+        }
+
         function renderShortcutHtml(shortcut) {
             const iconData = getIconUrl(shortcut);
-            const initial = shortcut.name.charAt(0).toUpperCase();
+            const name = shortcutName(shortcut);
+            const initial = escapeAttr(name.charAt(0).toUpperCase());
             const faviconUrl = getFaviconUrl(shortcut.url);
             const target = shortcut.target || '_self';
             const bgColor = shortcut.bgColor || '';
@@ -6970,36 +7678,42 @@
             let iconHtml;
             if (iconData) {
                 const fallbackUrl = iconData.fallback || faviconUrl;
-                iconHtml = `<img src="${iconData.url}" onerror="this.onerror=null; if('${fallbackUrl}'){this.src='${fallbackUrl}';}else{this.style.display='none'; this.parentElement.textContent='${initial}';}">`;
+                iconHtml = `<img src="${escapeAttr(iconData.url)}" data-fallback="${escapeAttr(fallbackUrl || '')}" data-initial="${initial}" onerror="shortcutIconFailed(this)">`;
             } else if (faviconUrl) {
-                iconHtml = `<img src="${faviconUrl}" onerror="this.style.display='none'; this.parentElement.textContent='${initial}';">`;
+                iconHtml = `<img src="${escapeAttr(faviconUrl)}" data-initial="${initial}" onerror="shortcutIconFailed(this)">`;
             } else {
                 iconHtml = initial;
             }
 
             let customStyle = '';
             if (bgColor) {
-                customStyle = `style="background: ${bgColor};"`;
+                customStyle = `style="background: ${escapeAttr(bgColor)};"`;
             } else if (settings.favoritesStyle !== 'transparent') {
                 customStyle = `style="background: ${settings.shortcutIconColor || '#667eea'};"`;
             }
 
             return `
-                <a href="${shortcut.url}" target="${target}" class="shortcut" data-id="${shortcut.id}" title="${shortcut.name}" draggable="true">
-                    <button class="shortcut-edit" aria-label="Edit ${shortcut.name}" onclick="event.preventDefault(); event.stopPropagation(); openEditShortcut(${shortcut.id});">✎</button>
-                    <button class="shortcut-delete" aria-label="Delete ${shortcut.name}" onclick="event.preventDefault(); event.stopPropagation(); deleteShortcut(${shortcut.id});">×</button>
+                <a href="${escapeAttr(shortcut.url || '')}" target="${escapeAttr(target)}" class="shortcut" data-id="${shortcut.id}" title="${escapeAttr(name)}" draggable="true">
+                    <button class="shortcut-edit" aria-label="Edit ${escapeAttr(name)}" onclick="event.preventDefault(); event.stopPropagation(); openEditShortcut(${shortcut.id});">✎</button>
+                    <button class="shortcut-delete" aria-label="Delete ${escapeAttr(name)}" onclick="event.preventDefault(); event.stopPropagation(); deleteShortcut(${shortcut.id});">×</button>
                     <div class="shortcut-icon ${styleClass}" ${customStyle}>
                         ${iconHtml}
                     </div>
-                    <span class="shortcut-name">${shortcut.name}</span>
+                    <span class="shortcut-name">${escapeHtml(name)}</span>
                 </a>
             `;
+        }
+
+        function isKnownFolder(id) {
+            return shortcutFolders.some(f => f.id === id);
         }
 
         function renderShortcuts() {
             const container = document.getElementById('shortcuts-grid');
             const hasFolders = isExtensionSubscriptionActive() && shortcutFolders.length > 0;
-            const ungrouped = hasFolders ? shortcuts.filter(s => !s.folder) : shortcuts;
+            // Folders don't sync, so a pulled bookmark can name one this computer
+            // doesn't have. Show it with the ungrouped ones instead of nowhere.
+            const ungrouped = hasFolders ? shortcuts.filter(s => !isKnownFolder(s.folder)) : shortcuts;
             const html = [];
 
             // Render ungrouped shortcuts
@@ -7031,7 +7745,24 @@
             initShortcutDragDrop();
         }
 
+        function updateShortcutsMore() {
+            const grid = document.getElementById('shortcuts-grid');
+            const below = grid.scrollHeight - grid.clientHeight - grid.scrollTop;
+            document.getElementById('shortcuts-widget').classList.toggle('has-more', below > 8);
+        }
+
+        function initShortcutsMore() {
+            const grid = document.getElementById('shortcuts-grid');
+            grid.addEventListener('scroll', updateShortcutsMore, { passive: true });
+            // Fires when the card or the window changes size, and on first layout.
+            new ResizeObserver(updateShortcutsMore).observe(grid);
+            document.getElementById('shortcuts-more').addEventListener('click', () => {
+                grid.scrollBy({ top: grid.clientHeight * 0.8, behavior: 'smooth' });
+            });
+        }
+
         function initShortcutDragDrop() {
+            updateShortcutsMore();
             const shortcuts_els = document.querySelectorAll('.shortcut');
             shortcuts_els.forEach(shortcut => {
                 shortcut.addEventListener('dragstart', handleDragStart);
@@ -7087,7 +7818,7 @@
             const shortcut = shortcuts.find(s => s.id === id);
             if (!shortcut) return;
 
-            editingShortcutId = id;
+            editingShortcut = shortcut;
             document.getElementById('shortcut-modal-title').textContent = 'Edit Shortcut';
             document.getElementById('shortcut-name').value = shortcut.name;
             document.getElementById('shortcut-url').value = shortcut.url;
@@ -7790,6 +8521,7 @@
 
         function updateIntegrationsVisibility() {
             const active = isExtensionSubscriptionActive();
+            updateProNotice(active);
             const tocIntegrations = document.getElementById('toc-integrations');
             const tocIframe = document.getElementById('toc-iframe');
             const tocRss = document.getElementById('toc-rss');
@@ -7821,6 +8553,23 @@
             // Page tabs
             const pageTabs = document.getElementById('page-tabs');
             if (pageTabs) pageTabs.classList.toggle('hidden', !active || !settings.pages || settings.pages.length <= 1);
+        }
+
+        // The widgets a lapse hides can't explain themselves, so the page does. It
+        // waits for the extension's answer, and stays quiet for someone who never had Pro.
+        const PRO_SEEN_KEY = 'mykk-pro-seen';
+        const PRO_NOTICE_DISMISSED_KEY = 'mykk-pro-notice-dismissed';
+
+        function updateProNotice(active) {
+            if (active) {
+                localStorage.setItem(PRO_SEEN_KEY, '1');
+                localStorage.removeItem(PRO_NOTICE_DISMISSED_KEY);
+            }
+            const hadPro = localStorage.getItem(PRO_SEEN_KEY) === '1' || shortcutFolders.length > 0 ||
+                [settings.rssFeeds, settings.icsFeeds, settings.iframeWidgets].some(list => list && list.length > 0) ||
+                (settings.pages || []).length > 1;
+            document.getElementById('pro-notice').classList.toggle('hidden',
+                active || !window.mykkExtension || !hadPro || localStorage.getItem(PRO_NOTICE_DISMISSED_KEY) === '1');
         }
 
         // ============ Extension data proxy ============
@@ -8972,28 +9721,18 @@
             renderPageTabs();
         }
 
+        // The saved layout belongs to whichever page was saved last, maybe in another tab.
+        function storedPositions(pageId) {
+            const stored = readStoredSettings();
+            return !stored || stored.activePage === pageId ? readStored('dashboard-widget-grid-v2')
+                : (readStored('dashboard-page-' + pageId) || {}).widgetPositions;
+        }
+
         function savePageState(pageId) {
             const state = {
-                widgetPositions: JSON.parse(localStorage.getItem('dashboard-widget-grid-v2') || '{}'),
+                widgetPositions: storedPositions(pageId) || {},
                 widgetSizes: { ...settings.widgetSizes },
-                widgetVisibility: {
-                    showWeather: settings.showWeather,
-                    showMiniCalendar: settings.showMiniCalendar,
-                    showFavorites: settings.showFavorites,
-                    showDate: settings.showDate,
-                    showTime: settings.showTime,
-                    showSearch: settings.showSearch,
-                    showGreeting: settings.showGreeting,
-                    showQuotes: settings.showQuotes,
-                    showFocus: settings.showFocus,
-                    showTodos: settings.showTodos,
-                    showStocks: settings.showStocks,
-                    showTwitter: settings.showTwitter,
-                    showDonetick: settings.showDonetick,
-                    iframeWidgets: settings.iframeWidgets,
-                    rssFeeds: settings.rssFeeds,
-                    icsFeeds: settings.icsFeeds,
-                }
+                widgetVisibility: Object.fromEntries(PAGE_KEYS.map(key => [key, settings[key]]))
             };
             localStorage.setItem('dashboard-page-' + pageId, JSON.stringify(state));
         }
@@ -9004,11 +9743,9 @@
 
             try {
                 const state = JSON.parse(saved);
-                if (state.widgetPositions) {
-                    localStorage.setItem('dashboard-widget-grid-v2', JSON.stringify(state.widgetPositions));
-                }
+                localStorage.setItem('dashboard-widget-grid-v2', JSON.stringify(state.widgetPositions || {}));
                 if (state.widgetSizes) {
-                    settings.widgetSizes = { ...defaultSettings.widgetSizes, ...state.widgetSizes };
+                    settings.widgetSizes = { ...copyDefaults().widgetSizes, ...state.widgetSizes };
                 }
                 if (state.widgetVisibility) {
                     Object.assign(settings, state.widgetVisibility);
@@ -9016,16 +9753,22 @@
             } catch (e) { /* ignore */ }
         }
 
-        function switchPage(pageId) {
-            if (pageId === settings.activePage) return;
-            savePageState(settings.activePage);
-            settings.activePage = pageId;
-            loadPageState(pageId);
-            saveSettings();
+        function showOpenPage() {
             applyWidgetSizes();
             loadWidgetPositions();
             applySettings();
             renderPageTabs();
+        }
+
+        function switchPage(pageId) {
+            if (pageId === settings.activePage) return;
+            keepOtherTabsSettings();
+            if (!settings.pages.some(p => p.id === pageId)) return showOpenPage(); // another tab deleted it
+            savePageState(settings.activePage);
+            settings.activePage = pageId;
+            loadPageState(pageId);
+            saveSettings();
+            showOpenPage();
         }
 
         function addPage() {
@@ -9036,16 +9779,16 @@
             if (!Array.isArray(settings.pages)) settings.pages = [{ id: 'default', name: 'Home' }];
 
             // Save current page state first
+            keepOtherTabsSettings();
             savePageState(settings.activePage);
 
             settings.pages.push({ id: id, name: name.trim() });
             settings.activePage = id;
-            saveSettings();
 
             // New page starts with default layout
             localStorage.setItem('dashboard-page-' + id, JSON.stringify({
                 widgetPositions: null,
-                widgetSizes: { ...defaultSettings.widgetSizes },
+                widgetSizes: copyDefaults().widgetSizes,
                 widgetVisibility: {
                     showWeather: false,
                     showMiniCalendar: true,
@@ -9067,10 +9810,8 @@
             }));
 
             loadPageState(id);
-            applyWidgetSizes();
-            loadWidgetPositions();
-            applySettings();
-            renderPageTabs();
+            saveSettings();
+            showOpenPage();
         }
 
         function deletePage(pageId) {
@@ -9509,6 +10250,17 @@
 
         // ============ Notepad ============
         let notepadMdPreviewActive = false;
+        // The note on screen: its kind, and its text as last read or saved here.
+        let openNote = { mode: 'plain', text: '' };
+        const NOTE_KEYS = { plain: 'notepad', rich: 'notepad-rich', markdown: 'notepad-md' };
+
+        const noteOnScreen = () => openNote.mode === 'rich' ? document.getElementById('notepad-richtext').innerHTML
+            : document.getElementById('notepad-textarea').value;
+
+        // Another tab saved a note while this one shows it.
+        function reloadOpenNote() {
+            if (document.getElementById('notepad-lightbox').classList.contains('active')) applyNotepadMode(openNote.mode);
+        }
 
         function openNotepad() {
             const lightbox = document.getElementById('notepad-lightbox');
@@ -9547,17 +10299,16 @@
             }
 
             settings.notepadMode = mode;
+            openNote = { mode, text: '' };
+            openNote.text = noteOnScreen();
         }
 
         function saveNotepadContent() {
-            const mode = settings.notepadMode || 'plain';
-            if (mode === 'plain') {
-                localStorage.setItem('notepad', document.getElementById('notepad-textarea').value);
-            } else if (mode === 'rich') {
-                localStorage.setItem('notepad-rich', document.getElementById('notepad-richtext').innerHTML);
-            } else if (mode === 'markdown') {
-                localStorage.setItem('notepad-md', document.getElementById('notepad-textarea').value);
-            }
+            // Nothing typed here, so nothing to save over another tab's note.
+            const text = noteOnScreen();
+            if (text === openNote.text) return;
+            localStorage.setItem(NOTE_KEYS[openNote.mode], text);
+            openNote.text = text;
         }
 
         function getNotepadContent() {
@@ -9970,6 +10721,11 @@
         const defaultWidgetPositions = null;
 
         function saveWidgetPositions() {
+            // Another tab may have left its own page's layout here.
+            const stored = readStoredSettings();
+            const openedOn = settings.activePage;
+            if (stored && stored.activePage !== openedOn) saveSettings();
+            if (settings.activePage !== openedOn) return; // another tab deleted the page on screen
             // Merge with existing saved positions so hidden widgets keep theirs
             let positions = {};
             try {
@@ -9985,6 +10741,8 @@
                 }
             });
             localStorage.setItem('dashboard-widget-grid-v2', JSON.stringify(positions));
+            if ((settings.pages || []).length > 1) savePageState(settings.activePage);
+            pushSoon();
         }
 
         function loadWidgetPositions() {
@@ -9993,15 +10751,11 @@
             localStorage.removeItem('dashboard-widget-positions');
             localStorage.removeItem('dashboard-widget-positions-v2');
             localStorage.removeItem('dashboard-widget-grid');
-            const saved = localStorage.getItem('dashboard-widget-grid-v2');
-            if (saved) {
-                try {
-                    const positions = JSON.parse(saved);
-                    applyWidgetPositions(positions);
-                } catch (e) {
-                    // Invalid saved data — let auto-flow handle layout
-                    clearWidgetPositions();
-                }
+            try {
+                applyWidgetPositions(storedPositions(settings.activePage));
+            } catch (e) {
+                // Invalid saved data — let auto-flow handle layout
+                clearWidgetPositions();
             }
             // No saved positions: auto-flow with dense packing handles layout
         }
@@ -10011,10 +10765,8 @@
             document.querySelectorAll('[data-widget]').forEach(el => {
                 const id = el.dataset.widget;
                 const pos = positions[id];
-                if (pos) {
-                    el.style.gridColumnStart = pos.col;
-                    el.style.gridRowStart = pos.row;
-                }
+                el.style.gridColumnStart = pos ? pos.col : '';
+                el.style.gridRowStart = pos ? pos.row : '';
             });
         }
 
@@ -10380,8 +11132,7 @@
 
                 const settingsPage = document.getElementById('settings-page');
                 if (settingsPage && settingsPage.classList.contains('active')) {
-                    settingsPage.classList.remove('active');
-                    startAutoRefresh();
+                    document.getElementById('settings-back').click(); // it asks about unsaved changes
                     return;
                 }
             });
@@ -10532,8 +11283,9 @@
                         saveSettings();
                         applySettings();
                     } else {
-                        // Discard: restore from snapshot
-                        Object.assign(settings, JSON.parse(settingsSnapshot));
+                        // Discard: go back to what is saved, which another tab may have added to
+                        Object.assign(settings, JSON.parse(settingsSnapshot), JSON.parse(JSON.stringify(settingsLastStored)));
+                        applySettings(); // the theme, contrast, and custom CSS were shown live
                     }
                 }
                 settingsSnapshot = null;
@@ -10883,8 +11635,14 @@
             // Cloud Sync buttons
             document.getElementById('cloud-signin-btn').addEventListener('click', signInWithGoogle);
             document.getElementById('cloud-signout-btn').addEventListener('click', signOutUser);
-            document.getElementById('cloud-push-btn').addEventListener('click', syncToCloud);
-            document.getElementById('cloud-pull-btn').addEventListener('click', syncFromCloud);
+            document.getElementById('cloud-push-btn').addEventListener('click', () => syncToCloud('push', performance.now()));
+            document.getElementById('sync-notice-push').addEventListener('click', () => syncToCloud('push', performance.now()));
+            document.getElementById('cloud-pull-btn').addEventListener('click', () => syncToCloud('pull', performance.now()));
+            document.getElementById('sync-notice-pull').addEventListener('click', () => syncToCloud('pull', performance.now()));
+            document.getElementById('sync-notice-pause').addEventListener('click', () => {
+                saveCloudRecord({ paused: true });
+                updateCloudSyncUI('error', CLOUD_PAUSED_TEXT);
+            });
             // Date format buttons
             document.querySelectorAll('.bg-type-btn[data-dateformat]').forEach(btn => {
                 btn.addEventListener('click', () => {
@@ -10963,6 +11721,7 @@
             document.getElementById('import-settings').addEventListener('click', () => document.getElementById('import-file').click());
             document.getElementById('import-file').addEventListener('change', (e) => {
                 if (e.target.files.length > 0) importSettings(e.target.files[0]);
+                e.target.value = ''; // so that the same file can be chosen again after Cancel
             });
             document.getElementById('reset-defaults').addEventListener('click', resetToDefaults);
 
@@ -10987,7 +11746,7 @@
                     b.classList.toggle('active', b.dataset.target === '_self');
                 });
                 populateFolderDropdown('');
-                editingShortcutId = null;
+                editingShortcut = null;
                 openOverlay(shortcutModal);
             });
 
@@ -11026,15 +11785,25 @@
                 const folderVal = document.getElementById('shortcut-folder').value;
                 const folder = folderVal ? parseInt(folderVal) : null;
 
-                if (editingShortcutId) {
-                    const idx = shortcuts.findIndex(s => s.id === editingShortcutId);
+                // Another tab or a pull may have replaced the list, and numbers get reused.
+                const was = editingShortcut;
+                const idx = was ? shortcuts.findIndex(s => s.id === was.id && s.url === was.url) : -1;
+                const before = shortcuts.slice();
+                try {
                     if (idx !== -1) {
-                        shortcuts[idx] = { ...shortcuts[idx], name, url, iconUrl, bgColor, target, folder };
+                        // The form can't show a folder this computer doesn't have, so keep it.
+                        const kept = isKnownFolder(shortcuts[idx].folder) ? null : shortcuts[idx].folder;
+                        shortcuts[idx] = { ...shortcuts[idx], name, url, iconUrl, bgColor, target, folder: folder || kept || null };
+                    } else {
+                        addShortcut(name, url, iconUrl, bgColor, target, folder);
                     }
-                } else {
-                    addShortcut(name, url, iconUrl, bgColor, target, folder);
+                    saveShortcuts();
+                } catch (err) {
+                    console.error('Bookmark not saved:', err);
+                    shortcuts = before;
+                    alert('This bookmark wasn\'t saved. This browser has no room left for MyKK. Delete something here, such as a long note, and then save again.');
+                    return;
                 }
-                saveShortcuts();
                 renderShortcuts();
                 closeOverlay(shortcutModal);
             });
@@ -11194,6 +11963,11 @@
             document.addEventListener('fullscreenchange', updateFullscreenIcon);
             document.addEventListener('webkitfullscreenchange', updateFullscreenIcon);
 
+            document.getElementById('pro-notice-close').addEventListener('click', () => {
+                localStorage.setItem(PRO_NOTICE_DISMISSED_KEY, '1');
+                document.getElementById('pro-notice').classList.add('hidden');
+            });
+
             // Refresh button
             document.getElementById('refresh-btn').addEventListener('click', () => {
                 window.location.reload();
@@ -11232,6 +12006,20 @@
             }
         }
 
+        // A timed reload would lose anything unfinished, so it waits until nothing is.
+        function hasUnfinishedWork() {
+            const typing = document.activeElement;
+            return ['paint-lightbox', 'notepad-lightbox', 'shortcut-modal', 'settings-page']
+                .some(id => document.getElementById(id).classList.contains('active')) ||
+                document.getElementById('todo-input').value !== '' ||
+                (typing?.matches('input[type="text"]') && typing.value !== '');
+        }
+
+        function reloadWhenIdle() {
+            if (hasUnfinishedWork()) setTimeout(reloadWhenIdle, 30000);
+            else window.location.reload();
+        }
+
         // ============ Auto-Refresh ============
         let autoRefreshTimer = null;
 
@@ -11239,7 +12027,7 @@
             stopAutoRefresh();
             if (settings.autoRefresh && settings.autoRefreshMinutes > 0) {
                 autoRefreshTimer = setTimeout(() => {
-                    window.location.reload();
+                    reloadWhenIdle();
                 }, settings.autoRefreshMinutes * 60 * 1000);
             }
         }
@@ -11261,7 +12049,7 @@
             const now = new Date();
             // Next local midnight, plus a 5s cushion so the clock has ticked over.
             const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 5, 0);
-            midnightRefreshTimer = setTimeout(() => window.location.reload(), nextMidnight - now);
+            midnightRefreshTimer = setTimeout(reloadWhenIdle, nextMidnight - now);
         }
 
         // ============ Initialize ============
@@ -11282,6 +12070,7 @@
             initSwipeGestures();
             initSectionDragDrop();
             initWidgetResize();
+            initShortcutsMore();
             renderMiniCalendar();
             startAutoRefresh();
             scheduleMidnightRefresh();
@@ -11347,6 +12136,15 @@
                 navigator.serviceWorker.register('sw.js').catch((err) => {
                     console.warn('Service worker registration failed:', err);
                 });
+            });
+            // sw.js reloads the tabs that hold an old version once they've been out of sight
+            // for a while, and has no timer of its own. It answers when none are left.
+            const watchOldTabs = () => navigator.serviceWorker.controller?.postMessage('tabs');
+            const watching = setInterval(watchOldTabs, 60000);
+            document.addEventListener('visibilitychange', watchOldTabs);
+            navigator.serviceWorker.addEventListener('message', () => {
+                clearInterval(watching);
+                document.removeEventListener('visibilitychange', watchOldTabs);
             });
         }
     </script>
