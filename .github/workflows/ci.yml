@@ -135,6 +135,7 @@ jobs:
 
       # §15 harness: serves dist/ under the real _headers CSP. See the header of
       # test/harness.mjs for what it asserts and how it keeps every request local.
+      # test/behavior.mjs then checks what the page does with a person's own data.
       - run: npx playwright install --with-deps chromium
         if: steps.scope.outputs.code == 'true'
       - run: npm test
