@@ -4,7 +4,7 @@
 // NO REQUEST LEAVES THIS MACHINE: Google sign-in and Firestore are the stand-ins
 // below, and everything else gets an empty answer. One browser context is one
 // computer; two pages in a context are two tabs.
-/* global settings, shortcuts, saveSettings, applySettings, openEditShortcut, updateIntegrationsVisibility, switchPage, addTodo, saveWidgetPositions, shortcutFolders, saveShortcutFolders, deletePage, planSync */ // the page's own
+/* global settings, shortcuts, saveSettings, applySettings, openEditShortcut, updateIntegrationsVisibility, switchPage, addTodo, saveWidgetPositions, shortcutFolders, saveShortcutFolders, deletePage, planSync, defaultSettings */ // the page's own
 import { chromium } from 'playwright';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -420,8 +420,8 @@ for (const yes of [false, true]) {
   await page.waitForTimeout(500);
   check('typing: nor when the answer to Pull comes late', pc.asked.length === 0 && await names(page) === 'One,Two,Mine' && await line(page) !== '', `${await names(page)} asked ${pc.asked}`);
   pc.delay = 0;
-  await press(page, 'sync-notice-close');
-  check('typing: the line\'s x pauses sync', (await status(page)).startsWith('Paused') && await line(page) === '');
+  await press(page, 'sync-notice-pause');
+  check('typing: the line\'s Pause sync button pauses it', (await status(page)).startsWith('Paused') && await line(page) === '');
   await pc.context.close();
 }
 {
@@ -673,6 +673,122 @@ for (const how of ['deleted in the other tab', 'missing from a pulled copy']) {
   await pc.context.close();
 }
 
+// ---- A third reading ----
+{
+  // Another computer changed the cloud copy. Here, the theme goes back to the built-in one.
+  setCloud(null);
+  const pc = await computer({ store: { ...signedIn, 'dashboard-shortcuts': [mark(1, 'One')], 'dashboard-settings': { theme: 'light' } } });
+  const page = await pc.tab();
+  await add(page, 'Two');
+  await until(() => cloudNames() === 'One,Two');
+  setCloud({ ...cloud, shortcuts: [...cloud.shortcuts, mark(9, 'Elsewhere')] });
+  await page.evaluate(() => document.getElementById('theme-toggle-btn').click());
+  check('defaults: the line comes up when the theme is put back', await until(() => line(page)));
+  pc.answer = false;
+  await press(page, 'cloud-pull-btn');
+  check('defaults: and Pull asks before it undoes that', pc.asked.length === 1 && pc.asked[0].includes('other settings'), pc.asked[0]);
+
+  // The same for the rest, by asking the page what it would do. `was` is the last sync.
+  const wrong = await page.evaluate(() => {
+    const [f1, f2] = ['A', 'B'].map((name) => ({ id: `rss-${name}`, name, url: '', enabled: true }));
+    const [home, work] = [{ id: 'default', name: 'Home' }, { id: 'p2', name: 'Work' }];
+    const same = 'other settings';
+    const cases = [
+      [{ greetingName: 'Ann' }, { greetingName: '' }, same],
+      [{ searchEngine: 'bing' }, { searchEngine: 'google' }, same],
+      [{ showQuotes: false }, { showQuotes: true }, same],
+      [{ customCss: 'x{}' }, { customCss: '' }, 'custom CSS'],
+      [{ widgetSizes: { search: { cols: 12, rows: 3 } } }, { widgetSizes: { search: defaultSettings.widgetSizes.search } }, 'the widget layout'],
+      [{ rssFeeds: [f1, f2] }, { rssFeeds: [f2, f1] }, 'the order of the RSS feeds'],
+      [{ pages: [home, work] }, { pages: [work, home] }, 'the order of the dashboard pages'],
+    ];
+    const copy = (changes, ...names) => ({ settings: { ...defaultSettings, ...changes }, widgetPositions: {}, shortcuts: names.map((name, id) => ({ id, name, url: `https://${name}.example.test/` })) });
+    const record = { uid: 'u1', owner: 'u1', base: { print: 'an older copy', items: {}, page: 'default' } };
+    const out = [];
+    for (const [was, now, named] of cases) {
+      const pull = planSync('pull', copy(now, 'one'), copy(was, 'one', 'two'), record);
+      if (!(pull.question || '').includes(named)) out.push(`Pull would undo ${Object.keys(now)}`);
+      const edit = planSync('edit', copy(was, 'one', 'two'), copy(now, 'one'), record);
+      if (edit.act === 'push') out.push(`an edit would push over ${Object.keys(now)}`);
+    }
+    return out;
+  });
+  check('defaults: the same for other settings, a widget\'s size, and the order of feeds and pages', !wrong.length, wrong.join('; '));
+  await pc.context.close();
+}
+{
+  // Another computer opened a dashboard page that this one has never seen.
+  setCloud(null);
+  const pages = [{ id: 'default', name: 'Home' }];
+  const pc = await computer({ pro: true, store: { ...signedIn, 'dashboard-shortcuts': [mark(1, 'One')], 'dashboard-settings': { pages } } });
+  const page = await pc.tab();
+  await add(page, 'Two');
+  await until(() => cloudNames() === 'One,Two');
+  setCloud({ ...cloud, settings: { ...cloud.settings, showQuotes: false, theme: 'light', pages: [...pages, { id: 'p7', name: 'New' }], activePage: 'p7' } });
+  await press(page, 'cloud-pull-btn');
+  check('defaults: and nobody is asked about a page that was never here', pc.asked.length === 0 && await page.evaluate(() => settings.activePage) === 'p7', pc.asked[0]);
+  await pc.context.close();
+}
+{
+  // Reset says what the cloud copy has, and what happens if there is none.
+  setCloud(null);
+  const pc = await computer({ store: { ...signedIn, 'dashboard-shortcuts': [mark(1, 'One')], 'dashboard-settings': { greetingName: 'Ann' } } });
+  const [page, second] = [await pc.tab(), await pc.tab()];
+  await add(page, 'Two');
+  await until(() => cloudNames() === 'One,Two');
+  pc.answer = false;
+  await press(page, 'reset-defaults');
+  check('reset: the question says what the cloud copy has', (pc.asked[0] || '').includes('Your cloud copy stays as it is until you choose Push, but it has the feeds and layout of only one page. The rest cannot be undone.'), pc.asked[0]);
+  pc.answer = true;
+  const reloaded = page.waitForEvent('load');
+  await press(page, 'reset-defaults');
+  await reloaded; await ready(page);
+  check('reset: the line is up in the other tab too', await until(() => line(second)), await status(second));
+  await pc.context.close();
+}
+{
+  setCloud(null);
+  const pc = await computer({ store: { 'dashboard-shortcuts': [mark(1, 'One')], 'dashboard-settings': { greetingName: 'Ann' } } });
+  const page = await pc.tab();
+  pc.answer = false;
+  await press(page, 'reset-defaults');
+  check('reset: signed out, it says only that this cannot be undone', (pc.asked[0] || '').includes('notes stay. This cannot be undone.\n\nCancel'), pc.asked[0]);
+  await signIn(page);
+  pc.asked.length = 0;
+  await press(page, 'reset-defaults');
+  check('reset: with no cloud copy yet, the question says that it makes one', (pc.asked[0] || '').includes('This cannot be undone. If you don\'t have a cloud copy yet, this makes one from what\'s left.'), pc.asked[0]);
+  // Never synced, but there is a copy.
+  setCloud(cloudCopy(mark(1, 'Work')));
+  await add(page, 'Two');
+  await until(() => line(page));
+  pc.asked.length = 0;
+  await press(page, 'reset-defaults');
+  check('reset: and with a copy it never took, that the copy stays', (pc.asked[0] || '').includes('Your cloud copy stays as it is'), pc.asked[0]);
+
+  // A Pull that fails leaves the line where it was.
+  pc.offline = true;
+  await press(page, 'sync-notice-pull');
+  check('sync: the line stays when Pull fails', await until(async () => await status(page) === 'Pull failed') && await line(page) !== '', `${await status(page)} | ${await line(page)}`);
+  await pc.context.close();
+}
+for (const width of [390, 360, 1280]) {
+  setCloud(cloudCopy(mark(1, 'Work')));
+  const pc = await computer({ pro: true, width, height: 740, store: { ...signedIn, 'dashboard-settings': { showTodos: true } } });
+  const page = await pc.tab();
+  await add(page, 'Mine');
+  await until(() => line(page));
+  const seen = await page.evaluate(() => {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    const box = document.getElementById('sync-notice').getBoundingClientRect();
+    const last = Math.max(...[...document.querySelectorAll('#main-dashboard [data-widget]')].filter((el) => el.offsetParent).map((el) => el.getBoundingClientRect().bottom));
+    const pause = document.getElementById('sync-notice-pause');
+    return { clear: last <= box.top, top: Math.round(box.top), last: Math.round(last), pause: pause && pause.textContent.trim(), wide: document.documentElement.scrollWidth <= innerWidth };
+  });
+  check(`phone: at ${width}, the end of the page scrolls clear of the line`, seen.clear && seen.wide, JSON.stringify(seen));
+  if (width === 390) check('line: the button that pauses sync says so', seen.pause === 'Pause sync', seen.pause);
+  await pc.context.close();
+}
+
 // ---- Folders don't sync, so no bookmark may hide behind one ----
 {
   const pc = await computer({ pro: true, store: {
@@ -765,7 +881,7 @@ for (const how of ['deleted in the other tab', 'missing from a pulled copy']) {
   pc.answer = false;
   await add(c, 'Here');
   await until(() => line(c));
-  await press(c, 'sync-notice-close');
+  await press(c, 'sync-notice-pause');
   check('tabs: sync paused in one tab shows as paused in the other', await until(async () => (await status(c)).startsWith('Paused')) &&
     await until(async () => (await status(a)).startsWith('Paused'), 1000), `${await status(c)} | ${await status(a)}`);
   await pc.context.close();
