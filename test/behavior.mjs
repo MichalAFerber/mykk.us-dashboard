@@ -4,7 +4,7 @@
 // NO REQUEST LEAVES THIS MACHINE: Google sign-in and Firestore are the stand-ins
 // below, and everything else gets an empty answer. One browser context is one
 // computer; two pages in a context are two tabs.
-/* global settings, shortcuts, saveSettings, applySettings, openEditShortcut, updateIntegrationsVisibility, switchPage, addTodo, saveWidgetPositions, shortcutFolders, saveShortcutFolders, deletePage, planSync, defaultSettings */ // the page's own
+/* global settings, shortcuts, saveSettings, applySettings, openEditShortcut, updateIntegrationsVisibility, switchPage, addTodo, saveWidgetPositions, shortcutFolders, saveShortcutFolders, deletePage, planSync, defaultSettings, itemsIn, valuesSet */ // the page's own
 import { chromium } from 'playwright';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -696,17 +696,45 @@ for (const how of ['deleted in the other tab', 'missing from a pulled copy']) {
       [{ pages: [home, work] }, { pages: [work, home] }, 'the order of the dashboard pages'],
     ];
     const copy = (changes, ...names) => ({ settings: { ...defaultSettings, ...changes }, widgetPositions: {}, shortcuts: names.map((name, id) => ({ id, name, url: `https://${name}.example.test/` })) });
-    const record = { uid: 'u1', owner: 'u1', base: { print: 'an older copy', items: {}, page: 'default' } };
     const out = [];
     for (const [was, now, named] of cases) {
+      const last = copy(was, 'one');
+      const record = { uid: 'u1', owner: 'u1', base: { print: 'an older copy', items: itemsIn(last), page: 'default', set: valuesSet(last) } };
       const pull = planSync('pull', copy(now, 'one'), copy(was, 'one', 'two'), record);
       if (!(pull.question || '').includes(named)) out.push(`Pull would undo ${Object.keys(now)}`);
       const edit = planSync('edit', copy(was, 'one', 'two'), copy(now, 'one'), record);
       if (edit.act === 'push') out.push(`an edit would push over ${Object.keys(now)}`);
+      // A record from a version that didn't keep what was set: nobody knows, so ask.
+      const old = { ...record, base: { ...record.base, set: undefined } };
+      if (!(planSync('pull', copy(now, 'one'), copy(was, 'one', 'two'), old).question || '').includes(named)) out.push(`with an old record, Pull would undo ${Object.keys(now)}`);
+      // The other computer did it on a page that wasn't open here at the last sync.
+      if (was.pages || 'greetingName' in was || 'searchEngine' in was || 'customCss' in was) continue;
+      const { rssFeeds = [], showQuotes = true, widgetSizes = {} } = was;
+      localStorage.setItem('dashboard-page-p2', JSON.stringify({ widgetPositions: {}, widgetSizes, widgetVisibility: { rssFeeds, showQuotes } }));
+      const elsewhere = planSync('edit', copy({ pages: [home, work] }, 'one', 'two'), copy({ pages: [home, work], activePage: 'p2', ...now }, 'one'), { ...record, base: { ...record.base, items: itemsIn(copy({ pages: [home, work] }, 'one')), set: [] } });
+      if (elsewhere.act === 'push') out.push(`an edit would push over ${Object.keys(now)} on another page`);
     }
     return out;
   });
   check('defaults: the same for other settings, a widget\'s size, and the order of feeds and pages', !wrong.length, wrong.join('; '));
+  await pc.context.close();
+}
+{
+  // Another computer changed settings. Here, the person only opens another dashboard page.
+  setCloud(null);
+  const pages = [{ id: 'default', name: 'Home' }, { id: 'p2', name: 'Work' }];
+  const pc = await computer({ pro: true, store: { ...signedIn, 'dashboard-shortcuts': [mark(1, 'One')], 'dashboard-settings': { pages },
+    'dashboard-page-p2': { widgetVisibility: { showGreeting: false } } } });
+  const page = await pc.tab();
+  await add(page, 'Two');
+  await until(() => cloudNames() === 'One,Two');
+  const { settings } = cloud;
+  setCloud({ ...cloud, settings: { ...settings, theme: 'light', showQuotes: false, weatherApiKey: 'made-up', widgetSizes: { ...settings.widgetSizes, search: { cols: 9, rows: 3 } } } });
+  await page.evaluate(() => switchPage('p2'));
+  await page.waitForTimeout(PUSH_WAIT);
+  check('defaults: no line when this computer changed nothing', await line(page) === '' && cloud.settings.theme === 'light', await line(page));
+  await press(page, 'cloud-pull-btn');
+  check('defaults: and Pull takes the other computer\'s changes unasked', pc.asked.length === 0 && await page.evaluate(() => settings.theme) === 'light', pc.asked[0]);
   await pc.context.close();
 }
 {
@@ -762,6 +790,23 @@ for (const how of ['deleted in the other tab', 'missing from a pulled copy']) {
   pc.offline = true;
   await press(page, 'sync-notice-pull');
   check('sync: the line stays when Pull fails', await until(async () => await status(page) === 'Pull failed') && await line(page) !== '', `${await status(page)} | ${await line(page)}`);
+  await pc.context.close();
+}
+{
+  // A second account with no cloud copy says Cancel, so sync is paused and Reset makes no copy.
+  setCloud(null);
+  const pc = await computer({ store: { ...signedIn, 'dashboard-shortcuts': [mark(1, 'One')], 'dashboard-settings': { greetingName: 'Ann' } } });
+  const page = await pc.tab();
+  await add(page, 'Two');
+  await until(() => cloudNames() === 'One,Two');
+  await press(page, 'cloud-signout-btn');
+  await page.evaluate(() => localStorage.setItem('fake-uid', 'u2'));
+  setCloud(null);
+  pc.answer = false;
+  await signIn(page);
+  pc.asked.length = 0;
+  await press(page, 'reset-defaults');
+  check('reset: while sync is paused, it doesn\'t promise a cloud copy', (pc.asked[0] || '').includes('notes stay. This cannot be undone.\n\nCancel'), pc.asked[0]);
   await pc.context.close();
 }
 for (const width of [390, 360, 1280]) {
