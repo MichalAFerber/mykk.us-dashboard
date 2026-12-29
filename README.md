@@ -1,6 +1,6 @@
 # MyKK Dashboard
 
-A customizable browser start page / new-tab dashboard. Features include search, bookmarks (favorites), weather, mini calendar, date & clock widgets, toolbar shortcuts, drag-and-drop layout reordering, and optional cloud sync via Google sign-in.
+A customizable browser start page / new-tab dashboard. Features include search, bookmarks (favorites), weather, mini calendar, date & clock widgets, toolbar shortcuts, drag-and-drop layout reordering, and optional cloud sync via Google sign-in. **Class A** (DS §10): open source under the MIT License.
 
 **Live demo:** [start.mykk.us](https://start.mykk.us)
 
